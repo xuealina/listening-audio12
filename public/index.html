@@ -198,9 +198,11 @@ async function generate() {
   a.controls = true; a.src = url;
   box.appendChild(a);
   const dl = document.getElementById('btn-dl');
-  dl.href = url; dl.download = (TREE.volumeTitle || 'listening') + '.mp3';
+  // 走后端强制下载端点（最稳，浏览器直接触发下载）
+  dl.href = API + '/download?file=' + encodeURIComponent(cj.final);
+  dl.download = (TREE.volumeTitle || 'listening') + '.mp3';
+  dl.target = '_blank';
   dl.style.display = 'inline-block';
-  dl.onclick = (e) => { e.preventDefault(); downloadBlob(url, (TREE.volumeTitle || 'listening') + '.mp3'); };
   status('完成（' + gj.count + ' 段）。试听上方播放器，点「下载整卷 mp3」保存。');
 }
 

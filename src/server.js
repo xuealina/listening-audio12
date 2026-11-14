@@ -240,8 +240,20 @@ app.post('/concat', (req, res) => {
 app.use(express.static(path.join(ROOT, 'public')));
 
 // 暴露本地文件：/files/sfx/ding-provided.mp3 → ROOT/sfx/ding-provided.mp3
-// express.static 挂到 /files，其 root 指向 ROOT，则 /files/sfx/x = ROOT/sfx/x
 app.use('/files', express.static(ROOT));
+
+// 强制下载端点：GET /download?file=audio-web/run-xxx/out.mp3
+app.get('/download', (req, res) => {
+  const rel = String(req.query.file || '');
+  if (!rel || rel.split('/').some((seg) => seg === '..')) {
+    res.status(400).send('bad file');
+    return;
+  }
+  const abs = path.resolve(ROOT, rel);
+  if (!abs.startsWith(path.resolve(ROOT))) { res.status(400).send('forbidden'); return; }
+  if (!fs.existsSync(abs)) { res.status(404).send('not found: ' + rel); return; }
+  res.download(abs, path.basename(abs));
+});
 
 const PORT = process.env.PORT || 8790;
 app.listen(PORT, () => console.log(`listening-audio server on http://127.0.0.1:${PORT}`));
