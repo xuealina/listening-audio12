@@ -51,9 +51,28 @@ function synthCached(text, voice, outFile) {
     fs.copyFileSync(cached, outFile);
     return { reused: true, key };
   }
-  execFileSync('python', ['-m', 'edge_tts', '--voice', voice, '--text', text, '--write-media', outFile], { timeout: 120000 });
-  fs.copyFileSync(outFile, cached);
-  return { reused: false, key };
+  // edge-tts 偶发网络 403/超时 → 自动重试（最多 3 次，间隔 2s）
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      execFileSync('python', ['-m', 'edge_tts', '--voice', voice, '--text', text, '--write-media', outFile], { timeout: 120000 });
+      if (!fs.existsSync(outFile) || fs.statSync(outFile).size === 0) throw new Error('empty output');
+      fs.copyFileSync(outFile, cached);
+      return { reused: false, key, attempts: attempt };
+    } catch (e) {
+      lastErr = e;
+      if (attempt < 3) {
+        console.warn(`edge-tts 第${attempt}次失败（${String(e.message).slice(0, 80)}），2s 后重试…`);
+        sleepSync(2000);
+      }
+    }
+  }
+  throw new Error(`edge-tts 重试 3 次仍失败: ${String(lastErr).slice(0, 120)}`);
+}
+
+function sleepSync(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { /* block */ }
 }
 
 function silence(ms, outDir, name) {

@@ -189,6 +189,9 @@ async function generate() {
   if (!cj.ok) { status('拼接失败: ' + cj.error); return; }
   // cj.final 现在是"相对项目根"的 posix 路径（如 audio-web/run-xxx/out.mp3）
   const url = API + '/files/' + cj.final;
+  // 验证成品真的可访问（避免偶发失败误报"完成"）
+  const chk = await fetch(url, { method: 'HEAD' });
+  if (!chk.ok) { status('生成失败：成品不可访问（' + chk.status + '），请重试。目录 ' + gj.outDir); return; }
   const box = document.getElementById('audio');
   box.innerHTML = '';
   const a = document.createElement('audio');
