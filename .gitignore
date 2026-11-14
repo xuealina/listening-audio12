@@ -1,0 +1,28 @@
+# 依赖
+node_modules/
+
+# 音频成品（可随时重新生成）
+audio-*/
+audio-output/
+*.mp3
+*.wav
+_dist/
+dist/
+
+# 音效素材（体积大/版权，不入库；按需本地提供或用 make-sfx 合成）
+sfx/
+
+# 提取的输入文档（含中文，按需）
+input-*.txt
+
+# 示例输出（按需保留）
+output-*.txt
+
+# 系统/编辑器
+Thumbs.db
+.DS_Store
+*.log
+
+# 保留这些（不 ignore）：
+#   src/ scripts/ public/ docs/ Listening.skill.md
+#   package.json package-lock.json tsconfig.json sample-input.txt

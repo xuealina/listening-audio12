@@ -1,0 +1,18 @@
+{
+  "name": "question-audio-generator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Generate Chinese question stems and English sentences from uploaded text, with optional local TTS-ready output.",
+  "scripts": {
+    "build": "tsc",
+    "generate": "ts-node src/cli.ts generate",
+    "test": "node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "edge-tts": "^1.0.1"
+  },
+  "devDependencies": {
+    "ts-node": "^10.9.2",
+    "typescript": "^5.5.4"
+  }
+}

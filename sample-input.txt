@@ -1,0 +1,7 @@
+# 第一章
+The quick brown fox jumps over the lazy dog.
+[女声] Hello world.
+
+# 第二章
+[男声] Good morning everyone.
+This is a test.
