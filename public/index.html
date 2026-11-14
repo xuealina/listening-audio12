@@ -1,260 +1,207 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>中文题干 + 英文句子生成器</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 24px; color: #222; }
-    textarea { width: 100%; height: 180px; font-size: 14px; padding: 8px; box-sizing: border-box; }
-    .actions { margin: 12px 0; display: flex; gap: 12px; }
-    button { padding: 8px 14px; font-size: 14px; cursor: pointer; }
-    .result { white-space: pre-wrap; background: #f7f7f7; padding: 12px; border: 1px solid #ddd; margin-top: 12px; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>听力音频生成</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; margin: 0; background:#0f1420; color:#e6edf3; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color:#8b949e; font-size: 13px; margin-bottom: 16px; }
+  .card { background:#161b22; border:1px solid #21262d; border-radius:8px; padding:14px; margin:12px 0; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { background:#238636; color:#fff; border:0; padding:8px 14px; border-radius:6px; cursor:pointer; font-size:13px; }
+  button.sec { background:#30363d; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  input[type=file] { color:#8b949e; font-size:13px; }
+  textarea { width:100%; height:120px; background:#0d1117; color:#e6edf3; border:1px solid #30363d; border-radius:6px; padding:8px; font-size:13px; font-family:inherit; }
+  .sec { margin:10px 0; border-left:3px solid #30363d; padding:8px 0 8px 12px; }
+  .sec h3 { margin:0 0 6px; font-size:15px; color:#58a6ff; }
+  .sec .stem { color:#8b949e; font-size:13px; margin:4px 0; }
+  .line { font-size:14px; padding:3px 0; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .tag { background:#21262d; border-radius:4px; padding:1px 7px; font-size:12px; color:#7ee787; }
+  .tag.unknown { background:#da3633; color:#fff; }
+  .tag.male { background:#1f6feb; color:#fff; }
+  .tag.female { background:#d29922; color:#000; }
+  .num { color:#8b949e; font-size:12px; min-width:22px; }
+  .vbtn { border:1px solid #30363d; background:#0d1117; color:#8b949e; border-radius:4px; font-size:12px; padding:1px 8px; cursor:pointer; }
+  .vbtn.active { background:#238636; color:#fff; border-color:#238636; }
+  .warn { color:#f85149; font-size:12px; margin:4px 0; }
+  .rule { color:#8b949e; font-size:12px; }
+  audio { width:100%; margin:8px 0; }
+  .status { font-size:13px; color:#7ee787; min-height:18px; }
+  .muted { color:#8b949e; font-size:12px; }
+  .dl { background:#1f6feb; color:#fff; text-decoration:none; padding:8px 14px; border-radius:6px; font-size:13px; display:inline-block; }
+</style>
 </head>
 <body>
-  <h1>中文题干 + 英文句子生成器</h1>
-  <label>输入（可粘贴句子、段落，或带 # 一级标题的文档；行首加 [男声] / [女声] 可强制指定音色）：</label>
-  <textarea id="input" placeholder="示例：&#10;# 第一章&#10;The quick brown fox jumps over the lazy dog.&#10;[女声] Hello world.&#10;[男声] Good morning everyone."></textarea>
-  <div class="actions">
-    <button id="btn-generate">生成题干</button>
-    <button id="btn-tts">生成 TTS 脚本</button>
-    <button id="btn-timeline">生成音频时间线</button>
-    <button id="btn-play">试听（浏览器 TTS）</button>
+<div class="wrap">
+  <h1>听力音频生成</h1>
+  <div class="sub">上传 docx/txt → 自动解析题型/分声 → 预览可改音色 → 生成（增量）→ 试听 / 下载</div>
+
+  <div class="card">
+    <div class="row">
+      <input type="file" id="file" accept=".docx,.doc,.txt,.html">
+      <button class="sec" id="btn-parse" disabled>解析所选文件</button>
+    </div>
+    <div style="margin-top:8px" class="muted">或粘贴文本：</div>
+    <textarea id="text" placeholder="把听力文本粘贴这里，点「解析粘贴文本」"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="btn-parse-text">解析粘贴文本</button>
+      <span class="muted">卷级标题（可改）：</span>
+      <input type="text" id="vtitle" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;padding:6px 8px;border-radius:5px;width:240px" placeholder="第一单元闯关测试卷">
+      <span class="muted">结束语：</span>
+      <input type="text" id="closing" value="听力部分到此结束" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;padding:6px 8px;border-radius:5px;width:180px">
+    </div>
   </div>
-  <div id="output" class="result"></div>
 
-  <script>
-    function extractEnglishSentences(input) {
-      const clean = input.replace(/\r\n/g, '\n').trim();
-      const parts = clean.split(/(?<=[.!?])\s+(?=[A-Z(])|\n+/g);
-      return parts.map(p => p.replace(/\s+/g, ' ').trim()).filter(p => /[A-Za-z]{2,}/.test(p) && p.length > 0);
-    }
+  <div class="card" id="tree"></div>
 
-    function parseVoiceFromLine(line) {
-      const voiceMatch = line.match(/^\[(男声|女声)\]\s*(.*)$/);
-      if (voiceMatch) {
-        return { text: voiceMatch[2].trim(), voiceType: voiceMatch[1] === '男声' ? 'male' : 'female' };
-      }
-      return { text: line.trim() };
-    }
+  <div class="card">
+    <div class="row">
+      <button id="btn-gen">生成音频</button>
+      <a id="btn-dl" class="dl" style="display:none">下载整卷 mp3</a>
+      <span class="status" id="status"></span>
+    </div>
+    <div id="audio"></div>
+  </div>
+</div>
 
-    function makeChineseQuestion(sentence, index) {
-      const normalized = sentence.replace(/\s+/g, ' ').trim();
-      const words = normalized.split(' ');
-      if (words.length <= 1) {
-        return `第 ${index} 题：请翻译这句话：${normalized}`;
-      }
-      const blankIndex = Math.max(0, Math.floor(words.length / 2));
-      const blankWord = words[blankIndex];
-      const options = [blankWord.toLowerCase(), ...words.filter((w, i) => i !== blankIndex).slice(0, 3).map(w => w.toLowerCase())];
-      const shown = words.map((w, i) => i === blankIndex ? '____' : w).join(' ');
-      return [
-        `第 ${index} 题：完成下面的英文句子。`,
-        `英文原句：${normalized}`,
-        `填空形式：${shown}`,
-        `备选词：${[...new Set(options)].join(' / ')}`,
-        `答案：${blankWord}`
-      ].join('\n');
-    }
+<script>
+let TREE = null;
+const API = '';
+const SEP = '\\';
 
-    function audioCuesForItem(index) {
-      return [
-        { label: '题干结束后固定停顿5秒' },
-        { label: `第 ${index} 题结束叮咚声` },
-        { label: '男声与女声之间固定停顿2秒' }
-      ];
-    }
+const sfx = {
+  sfx1: 'sfx/sfx1-provided.mp3',
+  sfx2: 'sfx/sfx2-provided.mp3',
+  ding: 'sfx/ding-provided.mp3'
+};
 
-    let lastItems = [];
+const fileEl = document.getElementById('file');
+fileEl.onchange = () => { if (fileEl.files[0]) document.getElementById('btn-parse').disabled = false; };
 
-    function buildItems() {
-      const input = document.getElementById('input').value;
-      const lines = input.replace(/\r\n/g, '\n').split('\n');
-      const items = [];
-      let currentHeading = null;
-      let qIndex = 0;
+document.getElementById('btn-parse').onclick = uploadAndParse;
+document.getElementById('btn-parse-text').onclick = parsePasted;
+document.getElementById('btn-gen').onclick = generate;
 
-      for (const rawLine of lines) {
-        const headingMatch = rawLine.match(/^#\s+(.+)$/);
-        if (headingMatch) {
-          currentHeading = headingMatch[1].trim();
-          items.push({ heading: currentHeading, chineseQuestion: '', englishSentence: '', maleVoiceLine: undefined, femaleVoiceLine: undefined, voiceType: undefined, audioCues: [{ label: '标题前固定音效1' }] });
-          continue;
-        }
+// 可靠下载：把 mp3 拉成 blob 再触发下载（download 属性对同域有效，blob 更稳）
+window.downloadBlob = async function(url, filename) {
+  const r = await fetch(url);
+  const blob = await r.blob();
+  const obj = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = obj; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(obj), 5000);
+};
 
-        const { text, voiceType } = parseVoiceFromLine(rawLine);
-        if (!text) continue;
+async function uploadAndParse() {
+  status('上传解析中…');
+  const fd = new FormData();
+  fd.append('file', fileEl.files[0]);
+  const r = await fetch(API + '/extract', { method: 'POST', body: fd });
+  const j = await r.json();
+  if (!j.ok) { status('解析失败: ' + j.error); return; }
+  document.getElementById('text').value = j.text;
+  await render(parse(j.text));
+}
 
-        const sentences = extractEnglishSentences(text);
-        let firstSentenceOfLine = true;
-        for (const sentence of sentences) {
-          qIndex += 1;
-          const cues = [
-            ...(firstSentenceOfLine && currentHeading ? [{ label: '标题前固定音效1' }] : []),
-            ...audioCuesForItem(qIndex)
-          ];
-          firstSentenceOfLine = false;
+async function parsePasted() {
+  status('解析中…');
+  await render(parse(document.getElementById('text').value));
+}
 
-          let maleLine;
-          let femaleLine;
-          let resolvedVoice = voiceType;
+function parse(text) {
+  return fetch(API + '/parse', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({ text, volumeTitle: document.getElementById('vtitle').value })
+  }).then(r => r.json()).then(j => { TREE = j.tree; document.getElementById('vtitle').value = TREE.volumeTitle || ''; return TREE; });
+}
 
-          if (voiceType === 'male') {
-            maleLine = sentence;
-            femaleLine = undefined;
-          } else if (voiceType === 'female') {
-            maleLine = undefined;
-            femaleLine = sentence;
-          } else {
-            maleLine = sentence;
-            femaleLine = sentence;
-          }
+function status(m) { document.getElementById('status').textContent = m; }
 
-          items.push({
-            heading: undefined,
-            index: qIndex,
-            chineseQuestion: makeChineseQuestion(sentence, qIndex),
-            englishSentence: sentence,
-            maleVoiceLine: maleLine,
-            femaleVoiceLine: femaleLine,
-            voiceType: resolvedVoice,
-            audioCues: cues
-          });
-        }
-      }
+async function render(tree) {
+  const root = document.getElementById('tree');
+  root.innerHTML = '';
+  if (tree.volumeTitle) root.innerHTML += `<div class="muted">卷级标题：<b style="color:#e6edf3">${esc(tree.volumeTitle)}</b>（音效1 → 读1遍）</div>`;
+  tree.sections.forEach((sec, si) => {
+    const d = document.createElement('div');
+    d.className = 'sec';
+    let h = `<h3>${esc(sec.heading)}</h3>`;
+    if (sec.stem) h += `<div class="stem">题干指令（1遍）：${esc(sec.stem)}</div>`;
+    d.innerHTML = h;
 
-      const lastItem = items[items.length - 1];
-      if (lastItem && lastItem.index !== 0) {
-        const hasEnding = lastItem.audioCues.some((c) => c.label && c.label.includes('结尾'));
-        if (!hasEnding) {
-          lastItem.audioCues.push({ label: '结尾固定音效2' });
-        }
-      }
-      lastItems = items;
-      return items;
-    }
-
-    function renderOutput(items, mode) {
-      const output = document.getElementById('output');
-      if (mode === 'tts') {
-        const lines = [];
-        let lastHeading = null;
-        for (const item of items) {
-          if (item.heading) {
-            if (item.heading !== lastHeading) {
-              lastHeading = item.heading;
-              lines.push(`# ${item.heading}`, '');
-            }
-            continue;
-          }
-          if (item.chineseQuestion) { lines.push(item.chineseQuestion, ''); }
-          if (item.maleVoiceLine) lines.push(`[男声] ${item.maleVoiceLine}`);
-          if (item.femaleVoiceLine) lines.push(`[女声] ${item.femaleVoiceLine}`);
-          lines.push('');
-        }
-        output.textContent = lines.join('\n').trim();
-      } else if (mode === 'timeline') {
-        let cursorMs = 0;
-        const lines = [];
-        const fmt = (ms) => {
-          const s = Math.floor(ms / 1000);
-          const m = Math.floor(s / 60);
-          const rs = s % 60;
-          return `${String(m).padStart(2,'0')}:${String(rs).padStart(2,'0')}.${String(ms % 1000).padStart(3,'0')}`;
-        };
-        const speakMs = (text) => Math.round(text.replace(/\s/g, '').length * 180);
-        for (const item of items) {
-          if (item.heading) {
-            for (const cue of item.audioCues) {
-              if (cue.label && cue.label.includes('音效1')) {
-                cursorMs += 500;
-                lines.push(`[${fmt(cursorMs)}] ${cue.label}`);
-              }
-            }
-            lines.push(`[${fmt(cursorMs)}] 一级标题：${item.heading}`);
-            cursorMs += 1000;
-            continue;
-          }
-          if (item.chineseQuestion) {
-            lines.push(`[${fmt(cursorMs)}] 题干：${item.chineseQuestion.replace(/\n/g, ' ')}`);
-            cursorMs += speakMs(item.chineseQuestion);
-          }
-          for (const cue of item.audioCues) {
-            if (cue.label && cue.label.includes('停顿5秒')) { cursorMs += 5000; lines.push(`[${fmt(cursorMs)}] ${cue.label}`); }
-            else if (cue.label && cue.label.includes('叮咚')) { cursorMs += 500; lines.push(`[${fmt(cursorMs)}] ${cue.label}`); }
-            else if (cue.label && cue.label.includes('停顿2秒')) { cursorMs += 2000; lines.push(`[${fmt(cursorMs)}] ${cue.label}`); }
-          }
-          if (item.maleVoiceLine) { lines.push(`[${fmt(cursorMs)}] 男声：${item.maleVoiceLine}`); cursorMs += speakMs(item.maleVoiceLine); }
-          if (item.femaleVoiceLine) { lines.push(`[${fmt(cursorMs)}] 女声：${item.femaleVoiceLine}`); cursorMs += speakMs(item.femaleVoiceLine); }
-          for (const cue of item.audioCues) {
-            if (cue.label && cue.label.includes('结尾')) { cursorMs += 500; lines.push(`[${fmt(cursorMs)}] ${cue.label}`); }
-          }
-        }
-        output.textContent = lines.join('\n');
-      } else {
-        const out = items.map(item => {
-          const cueLines = item.audioCues.map(c => `- ${c.label}`).filter((l, i, a) => a.indexOf(l) === i).join('\n');
-          return [
-            item.heading ? `# ${item.heading}` : '',
-            item.chineseQuestion,
-            item.englishSentence ? `英文句子：${item.englishSentence}` : '',
-            item.maleVoiceLine ? `[男声] ${item.maleVoiceLine}` : '',
-            item.femaleVoiceLine ? `[女声] ${item.femaleVoiceLine}` : '',
-            cueLines,
-            ''
-          ].filter(Boolean).join('\n');
-        }).join('\n');
-        output.textContent = out;
-      }
-    }
-
-    function speakLine(text, gender) {
-      return new Promise((resolve) => {
-        if (!('speechSynthesis' in window)) { resolve(); return; }
-        const utter = new SpeechSynthesisUtterance(text);
-        const voices = window.speechSynthesis.getVoices();
-        const v = voices.find(v =>
-          (gender === 'female' ? /female|woman|female/i.test(v.name) || /female/i.test(v.lang) : /male|man/i.test(v.name)) && v.lang.startsWith('en')
-        ) || voices.find(v => v.lang && v.lang.startsWith('en')) || voices[0];
-        if (v) utter.voice = v;
-        utter.lang = 'en-US';
-        utter.onend = resolve;
-        utter.onerror = resolve;
-        window.speechSynthesis.speak(utter);
+    if (sec.type === 'sentences') {
+      sec.items.forEach(it => d.appendChild(lineNode(it, '男→2s→女→叮咚→5s')));
+    } else if (sec.type === 'dialogue' || sec.type === 'longdialogue') {
+      sec.dialogues.forEach((grp, gi) => {
+        const g = document.createElement('div');
+        g.innerHTML = `<div class="rule">对话${gi+1}（读${grp.roundCount}遍，两遍间隔2s）：</div>`;
+        grp.lines.forEach(l => g.appendChild(lineNode(l, '')));
+        d.appendChild(g);
       });
+    } else if (sec.type === 'shorttext') {
+      sec.paragraphs.forEach(p => { const n = { text: p, gender:'male', genderOverride:null }; d.appendChild(lineNode(n, '整段 男→2s→女')); });
     }
+    sec.warnings.forEach(w => { const x = document.createElement('div'); x.className='warn'; x.textContent = '⚠ ' + w; d.appendChild(x); });
+    root.appendChild(d);
+  });
+  if (tree.unknownNames && tree.unknownNames.length) {
+    const x = document.createElement('div'); x.className='warn';
+    x.textContent = '未识别人名（默认男声，点右侧可改）：' + tree.unknownNames.join('、');
+    root.appendChild(x);
+  }
+  status('解析完成：' + tree.sections.length + ' 个大题。');
+}
 
-    async function playAll() {
-      const items = buildItems();
-      const fmtWait = (ms) => new Promise(r => setTimeout(r, ms));
-      for (const item of items) {
-        if (item.heading) {
-          await fmtWait(500);
-          continue;
-        }
-        if (item.chineseQuestion) {
-          await speakLine(item.chineseQuestion.replace(/\n/g, ' '), 'any');
-          await fmtWait(5000);
-          await fmtWait(500);
-        }
-        if (item.maleVoiceLine) {
-          await speakLine(item.maleVoiceLine, 'male');
-        }
-        if (item.maleVoiceLine && item.femaleVoiceLine) {
-          await fmtWait(2000);
-        }
-        if (item.femaleVoiceLine) {
-          await speakLine(item.femaleVoiceLine, 'female');
-        }
-      }
-      await fmtWait(500);
-    }
+function lineNode(line, rule) {
+  const div = document.createElement('div');
+  div.className = 'line';
+  if (line.id) { const n = document.createElement('span'); n.className='num'; n.textContent = line.id + '.'; div.appendChild(n); }
+  const tag = document.createElement('span');
+  tag.className = 'tag ' + (line.gender === 'unknown' ? 'unknown' : line.gender);
+  tag.textContent = line.tag || '—';
+  div.appendChild(tag);
+  const t = document.createElement('span'); t.textContent = line.text; div.appendChild(t);
+  if (rule) { const r = document.createElement('span'); r.className='rule'; r.textContent = rule; div.appendChild(r); }
+  const vb = document.createElement('button');
+  vb.className = 'vbtn' + (line.genderOverride ? ' active' : '');
+  vb.textContent = line.genderOverride === 'male' ? '强制男' : line.genderOverride === 'female' ? '强制女' : '默认';
+  vb.onclick = () => {
+    line.genderOverride = line.genderOverride === 'male' ? 'female' : (line.genderOverride === 'female' ? null : 'male');
+    vb.textContent = line.genderOverride === 'male' ? '强制男' : line.genderOverride === 'female' ? '强制女' : '默认';
+    vb.className = 'vbtn' + (line.genderOverride ? ' active' : '');
+  };
+  div.appendChild(vb);
+  return div;
+}
 
-    document.getElementById('btn-generate').addEventListener('click', () => renderOutput(buildItems(), 'generate'));
-    document.getElementById('btn-tts').addEventListener('click', () => renderOutput(buildItems(), 'tts'));
-    document.getElementById('btn-timeline').addEventListener('click', () => renderOutput(buildItems(), 'timeline'));
-    document.getElementById('btn-play').addEventListener('click', playAll);
-  </script>
+async function generate() {
+  if (!TREE) { status('先解析'); return; }
+  TREE.closing = document.getElementById('closing').value;
+  status('生成中（增量合成，未改动的段落复用缓存）…');
+  const gj = await fetch(API + '/tts', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ volume: TREE, sfx }) }).then(r=>r.json());
+  if (!gj.ok) { status('合成失败: ' + gj.error); return; }
+  const cj = await fetch(API + '/concat', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ outDir: gj.outDir, plan: gj.plan, finalName: 'out.mp3' }) }).then(r=>r.json());
+  if (!cj.ok) { status('拼接失败: ' + cj.error); return; }
+  // cj.final 现在是"相对项目根"的 posix 路径（如 audio-web/run-xxx/out.mp3）
+  const url = API + '/files/' + cj.final;
+  const box = document.getElementById('audio');
+  box.innerHTML = '';
+  const a = document.createElement('audio');
+  a.controls = true; a.src = url;
+  box.appendChild(a);
+  const dl = document.getElementById('btn-dl');
+  dl.href = url; dl.download = (TREE.volumeTitle || 'listening') + '.mp3';
+  dl.style.display = 'inline-block';
+  dl.onclick = (e) => { e.preventDefault(); downloadBlob(url, (TREE.volumeTitle || 'listening') + '.mp3'); };
+  status('完成（' + gj.count + ' 段）。试听上方播放器，点「下载整卷 mp3」保存。');
+}
+
+function esc(s){ return (s||'').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
+</script>
 </body>
 </html>

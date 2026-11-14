@@ -22,6 +22,15 @@ output-*.txt
 Thumbs.db
 .DS_Store
 *.log
+server.log
+
+# 运行时产物（上传暂存 / 增量合成缓存 / web 生成输出）
+uploads/
+.tts-cache/
+audio-web/
+
+# 推送脚本（含 token，绝不入库）
+push.sh
 
 # 保留这些（不 ignore）：
 #   src/ scripts/ public/ docs/ Listening.skill.md
