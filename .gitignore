@@ -35,3 +35,4 @@ push.sh
 # 保留这些（不 ignore）：
 #   src/ scripts/ public/ docs/ Listening.skill.md
 #   package.json package-lock.json tsconfig.json sample-input.txt
+push-retry.sh
