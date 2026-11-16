@@ -346,19 +346,36 @@ function copyInto(outDir, srcRel, name) {
   return name;
 }
 
-app.post('/concat', (req, res) => {
+app.post('/concat', async (req, res) => {
   try {
-    const { outDir, finalName, sfx } = req.body;
-    const finalRel = finalName || 'out.mp3';
-    const plan = req.body.plan; // [rel...]
-    const filter = plan.map((_, i) => `[${i}:a]`).join('') + `concat=n=${plan.length}:v=0:a=1[out]`;
-    const args = ['-hide_banner', '-loglevel', 'error'];
-    for (const p of plan) args.push('-i', p);
-    args.push('-filter_complex', filter, '-map', '[out]', '-c:a', 'libmp3lame', '-b:a', '128k', '-y', finalRel);
-    execFileSync('ffmpeg', args, { cwd: outDir, timeout: 300000 });
-    // 返回"相对项目根"的路径，前端拼 /files/ 即可访问
-    const relToRoot = path.relative(ROOT, path.join(outDir, finalRel)).split(path.sep).join('/');
-    res.json({ ok: true, final: relToRoot });
+    const { outDir, finalName } = req.body;
+    let plan = req.body.plan || [];
+    const uniqueName = 'full-' + Date.now() + '.mp3'; // 唯一输出名，避免与输入冲突/被旧文件覆盖
+    // 1) 校验输入：必须存在且非空（空 wav/mp3 会让 ffmpeg 静默失败或产出零碎）
+    plan = plan.filter((rel) => {
+      const p = path.join(outDir, rel);
+      return fs.existsSync(p) && fs.statSync(p).size > 0;
+    });
+    if (plan.length === 0) throw new Error('无可拼接的音频文件（输入为空或全部缺失）');
+    // 2) 用 concat 解复用器（列表文件）而非 400+ 个 -i，命令行更短更稳
+    const listFile = path.join(outDir, 'concat-list.txt');
+    fs.writeFileSync(listFile, plan.map((rel) => `file '${rel.replace(/'/g, "''")}'`).join('\n'));
+    // cwd 已是 outDir，输入/输出都用纯文件名
+    await execFileAsync('ffmpeg', [
+      '-hide_banner', '-loglevel', 'error',
+      '-f', 'concat', '-safe', '0',
+      '-i', 'concat-list.txt',
+      '-c:a', 'libmp3lame', '-b:a', '128k',
+      '-y', uniqueName
+    ], { cwd: outDir, timeout: 300000 });
+    const outPath = path.join(outDir, uniqueName);
+    if (!fs.existsSync(outPath) || fs.statSync(outPath).size === 0) throw new Error('拼接输出为空');
+    // 若调用方指定了 finalName，额外复制一份（向后兼容）
+    if (finalName && finalName !== uniqueName) {
+      fs.copyFileSync(outPath, path.join(outDir, finalName));
+    }
+    const relToRoot = path.relative(ROOT, outPath).split(path.sep).join('/');
+    res.json({ ok: true, final: relToRoot, outDir, count: plan.length });
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e) });
   }
