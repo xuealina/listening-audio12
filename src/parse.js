@@ -149,20 +149,27 @@ function parseVolume(text, options = {}) {
         });
       }
     } else if (cur.type === 'dialogue' || cur.type === 'longdialogue') {
-      // 对话分组：同一大题内的连续 M/W/人名 行默认归入**同一组**（一整段连贯对话）。
-      // 只有遇到显式"听第 N 段/组"或编号题号（1. 2. 3.）时才开新组。
-      const subMarker = raw.match(/^(听第\s*\d+\s*[段组]|第\s*\d+\s*[段组]|\d+[\.、])\s*/);
-      if (subMarker && subMarker[0].trim()) {
-        // 新小题号/段标记 → 开新组
-        const grpNo = subMarker[0].match(/\d+/);
-        const no = grpNo ? grpNo[0] : String(cur.dialogues.length + 1);
-        cur.dialogues.push({ id: no, lines: [], roundCount: 2 });
-        raw = raw.replace(subMarker[0], ''); // 去掉题号前缀，剩下可能是 M:/W: 行
+      // 对话分组：
+      //  - 遇到"听第 N 段/组对话…完成 X 至 Y 小题"这类**中文分指令行** → 开新组，
+      //    并把整行中文指令存为该组 stem（TTS 时用中文声读出），实现"段分开 + 读指令"
+      //  - 其它连续 M/W/人名 行归入当前组
+      const segMarker = raw.match(/^(听第\s*([一二三四五六七八九十\d]+)\s*[段组]|第\s*([一二三四五六七八九十\d]+)\s*[段组])\s*/);
+      if (segMarker) {
+        const grpNo = segMarker[2] || segMarker[3]; // 中文或阿拉伯数字
+        // 把整行中文指令（含"完成X至Y小题"）存为该组 stem
+        const instr = raw.trim();
+        cur.dialogues.push({ id: grpNo, lines: [], roundCount: 2, stem: instr });
+        continue; // 这行是纯中文指令，不作为对话行
+      }
+      const numMarker = raw.match(/^(\d+)[\.、]\s*/); // 阿拉伯数字小题号 1. 2.
+      if (numMarker) {
+        cur.dialogues.push({ id: numMarker[1], lines: [], roundCount: 2, stem: '' });
+        raw = raw.replace(numMarker[0], ''); // 去掉编号，剩下可能是 M:/W: 行
       }
       if (parsed.tag) {
         let g = cur.dialogues[cur.dialogues.length - 1];
         if (!g) {
-          g = { id: String(cur.dialogues.length + 1), lines: [], roundCount: 2 };
+          g = { id: String(cur.dialogues.length + 1), lines: [], roundCount: 2, stem: '' };
           cur.dialogues.push(g);
         }
         g.lines.push({ tag: parsed.tag, gender: parsed.gender, text: parsed.text });
@@ -171,10 +178,9 @@ function parseVolume(text, options = {}) {
           cur.warnings.push(`未识别人名「${parsed.tag}」，默认男声，请在界面标注`);
         }
       } else if (raw.trim() && isEnglish(raw)) {
-        // 无 M/W 标签但是英文（续行）→ 归入当前组
         let g = cur.dialogues[cur.dialogues.length - 1];
         if (!g) {
-          g = { id: String(cur.dialogues.length + 1), lines: [], roundCount: 2 };
+          g = { id: String(cur.dialogues.length + 1), lines: [], roundCount: 2, stem: '' };
           cur.dialogues.push(g);
         }
         g.lines.push({ tag: null, gender: null, text: raw.trim() });

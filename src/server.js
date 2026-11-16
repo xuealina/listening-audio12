@@ -254,10 +254,19 @@ app.post('/tts', async (req, res) => {
           plan.push({ rel: silence(5000, outDir, `_sa${sub.no}.wav`), kind: 'silence' });
         }
       } else if (sec.type === 'dialogue' || sec.type === 'longdialogue') {
-        // 长对话规则：整段按各角色音色完整读一遍 → 停顿 2s → 再完整读一遍
-        // 对话前/中/后都不加叮咚，不读题号。适用：longdialogue 类型，或 dialogue 且仅 1 组（整段连贯）
-        const isLongDialogue = sec.type === 'longdialogue' || sec.dialogues.length <= 1;
+        // 对话规则：
+        //  - 多组（有"听第N段/组"分指令）：每段先读中文指令(stem) → 该段按角色音色读两遍 → 段间叮咚
+        //  - 单组无分指令（整段连贯长对话）：整段读两遍，前后中无叮咚
+        const multiGroup = sec.dialogues.length > 1;
         sec.dialogues.forEach((grp, gi) => {
+          // 段前中文指令（"听第一段对话，完成 1 至 2 小题"等）
+          if (grp.stem) {
+            seq += 1;
+            const stf = `${String(seq).padStart(3, '0')}-d${gi}-stem.mp3`;
+            synth(grp.stem, ZH, path.join(outDir, stf));
+            plan.push({ rel: stf, kind: 'zh' });
+            plan.push({ rel: silence(500, outDir, `_sdstem${gi}.wav`), kind: 'silence' });
+          }
           const rounds = grp.roundCount || 2;
           for (let round = 0; round < rounds; round++) {
             for (const line of grp.lines) {
@@ -268,14 +277,13 @@ app.post('/tts', async (req, res) => {
             }
             if (round === 0) plan.push({ rel: silence(2000, outDir, `_sr${si}-${gi}.wav`), kind: 'silence' });
           }
-          if (isLongDialogue) {
-            // 长对话：对话后无叮咚，仅正常停顿（接下一大题标题/下一段）
-            plan.push({ rel: silence(500, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
-          } else {
-            // 普通听对话多组：组间（非最后一组）加叮咚+题号，最后一组后仅停顿
+          // 多组：段间（非最后一段）加叮咚；单组（长对话）段后仅 500ms 停顿无叮咚
+          if (multiGroup) {
             const isLastGroup = gi >= sec.dialogues.length - 1;
             if (!isLastGroup && sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
             plan.push({ rel: silence(5000, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
+          } else {
+            plan.push({ rel: silence(500, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
           }
         });
       } else if (sec.type === 'shorttext') {
