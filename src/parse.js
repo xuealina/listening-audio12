@@ -200,6 +200,32 @@ function parseVolume(text, options = {}) {
     }
   }
 
+  // 把"编号连续篇章"误判为 sentences 的，重新归为 shorttext（短文直接读，不加叮咚/题号）
+  for (const s of sections) {
+    if (s.type !== 'sentences') continue;
+    const items = s.items || [];
+    const hasDialogue = (s.dialogues || []).length > 0;
+    // 判据：≥2 个编号小题、无对话、每个 item 是"完整英文句"（含句末标点，长度>3词）
+    const isPassage =
+      items.length >= 2 &&
+      !hasDialogue &&
+      items.every((it) => /\.\s*$|!\s*$|\?\s*$/.test(it.text.trim()) && it.text.trim().split(/\s+/).length >= 3);
+    if (isPassage) {
+      s.type = 'shorttext';
+      s.readRule = 'whole-male-2s-female';
+      // 编号只作题号，正文去掉 "N." 前缀，整篇直接读
+      s.paragraphs = items.map((it) => ({
+        tag: null,
+        gender: null,
+        text: it.text.replace(/^\d+[\.、]\s*/, ''),
+        voiceIndex: null,
+      }));
+      s.items = [];
+      s.dialogues = [];
+      s.warnings.push('该大题判定为"听短文"（编号连续篇章），按短文直接读，不加叮咚/题号');
+    }
+  }
+
   // 给短文套读法 + 分配 voiceIndex
   for (const s of sections) {
     if (s.type === 'shorttext') {
