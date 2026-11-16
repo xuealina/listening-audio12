@@ -11,7 +11,9 @@ const multer = require('multer');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFileSync, execFile } = require('child_process');
+const { promisify } = require('util');
+const execFileAsync = promisify(execFile);
 const { parseVolume, NAME_GENDER } = require('./parse');
 
 const ROOT = path.resolve(__dirname, '..'); // 项目根（src/ 的上一级）
@@ -19,9 +21,19 @@ const SFX = path.join(ROOT, 'sfx');
 const CACHE = path.join(ROOT, '.tts-cache');   // 增量合成缓存（不入库）
 const OUT = path.join(ROOT, 'audio-web');
 
-const MALE = 'en-GB-RyanNeural';
-const FEMALE = 'en-GB-SoniaNeural';
-const ZH = 'zh-CN-YunxiNeural';
+const MALE_POOL = [
+  'en-GB-RyanNeural',   // 0 默认男声（技能规定）
+  'en-GB-ThomasNeural', // 1
+  'en-US-AndrewNeural', // 2
+  'en-US-GuyNeural',    // 3
+];
+const FEMALE_POOL = [
+  'en-GB-SoniaNeural',   // 0 默认女声（技能规定）
+  'en-GB-LibbyNeural',   // 1
+  'en-GB-MaisieNeural',  // 2
+  'en-US-AvaNeural',     // 3
+];
+const ZH = 'zh-CN-XiaoxiaoNeural';
 
 fs.mkdirSync(CACHE, { recursive: true });
 fs.mkdirSync(OUT, { recursive: true });
@@ -32,11 +44,12 @@ app.use(express.json({ limit: '20mb' }));
 const upload = multer({ dest: path.join(ROOT, 'uploads') });
 fs.mkdirSync(path.join(ROOT, 'uploads'), { recursive: true });
 
-// 音色解析
-function voiceFor(gender, override) {
+// 音色解析：voiceIndex 用于同一性别内多个角色的独立音色
+function voiceFor(gender, override, voiceIndex) {
   const g = override || gender;
-  if (g === 'male') return MALE;
-  if (g === 'female') return FEMALE;
+  const idx = Math.max(0, Math.min(voiceIndex || 0, (g === 'male' ? MALE_POOL : FEMALE_POOL).length - 1));
+  if (g === 'male') return MALE_POOL[idx];
+  if (g === 'female') return FEMALE_POOL[idx];
   return ZH; // 中文/unknown 默认中文声（unknown 前端应已标红）
 }
 
@@ -44,7 +57,30 @@ function cacheKey(text, voice) {
   return crypto.createHash('sha1').update(text + '::' + voice).digest('hex');
 }
 
-function synthCached(text, voice, outFile) {
+function sleepSync(ms) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { /* block */ }
+}
+
+async function sleepAsync(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+/** 把中文/任意文本写进临时 UTF-8 文件，用 edge-tts 的 -f 读取，绕开 Windows 控制台码页乱码 */
+async function synthText(text, voice, outFile) {
+  const tmp = path.join(CACHE, 'src-' + crypto.createHash('md5').update(text + voice).digest('hex') + '.txt');
+  fs.mkdirSync(CACHE, { recursive: true });
+  fs.writeFileSync(tmp, text, 'utf8');
+  try {
+    await execFileAsync('python', ['-m', 'edge_tts', '-v', voice, '-f', tmp, '--write-media', outFile], { timeout: 120000 });
+    if (!fs.existsSync(outFile) || fs.statSync(outFile).size === 0) throw new Error('empty output');
+  } finally {
+    try { fs.unlinkSync(tmp); } catch (_) {}
+  }
+}
+
+/** 异步合成（带缓存 + 网络重试）。不再阻塞事件循环，避免整卷串行卡死。 */
+async function synthCached(text, voice, outFile) {
   const key = cacheKey(text, voice);
   const cached = path.join(CACHE, key + '.mp3');
   if (fs.existsSync(cached) && fs.statSync(cached).size > 0) {
@@ -55,24 +91,35 @@ function synthCached(text, voice, outFile) {
   let lastErr;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      execFileSync('python', ['-m', 'edge_tts', '--voice', voice, '--text', text, '--write-media', outFile], { timeout: 120000 });
-      if (!fs.existsSync(outFile) || fs.statSync(outFile).size === 0) throw new Error('empty output');
+      await synthText(text, voice, outFile);
+      fs.mkdirSync(CACHE, { recursive: true });
       fs.copyFileSync(outFile, cached);
       return { reused: false, key, attempts: attempt };
     } catch (e) {
       lastErr = e;
       if (attempt < 3) {
         console.warn(`edge-tts 第${attempt}次失败（${String(e.message).slice(0, 80)}），2s 后重试…`);
-        sleepSync(2000);
+        await sleepAsync(2000);
       }
     }
   }
   throw new Error(`edge-tts 重试 3 次仍失败: ${String(lastErr).slice(0, 120)}`);
 }
 
-function sleepSync(ms) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) { /* block */ }
+/** 简易并发池：把 tasks 以 concurrency 并发度执行，全部完成才返回（按序保留结果） */
+async function runPool(items, concurrency, fn) {
+  const results = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (true) {
+      const i = next++;
+      if (i >= items.length) return;
+      results[i] = await fn(items[i], i);
+    }
+  }
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, worker);
+  await Promise.all(workers);
+  return results;
 }
 
 function silence(ms, outDir, name) {
@@ -111,13 +158,15 @@ app.post('/extract', upload.single('file'), (req, res) => {
   }
 });
 
-app.post('/tts', (req, res) => {
+app.post('/tts', async (req, res) => {
   try {
     const { volume, sfx } = req.body;
     const outDir = path.join(OUT, 'run-' + Date.now());
     fs.mkdirSync(outDir, { recursive: true });
     const plan = [];
     const meta = [];
+    const jobs = [];          // 待并发的合成任务
+    const synth = (text, voice, outFile) => jobs.push(async () => synthCached(text, voice, outFile));
     let seq = 0;
 
     // ① 音效1 + 卷级大标题（中文声，1遍）
@@ -127,7 +176,7 @@ app.post('/tts', (req, res) => {
     if (volume.volumeTitle) {
       seq += 1;
       const f = `${String(seq).padStart(3, '0')}-voltitle.mp3`;
-      synthCached(volume.volumeTitle, ZH, path.join(outDir, f));
+      synth(volume.volumeTitle, ZH, path.join(outDir, f));
       plan.push({ rel: f, kind: 'zh' });
       plan.push({ rel: silence(500, outDir, `_s${seq}a.wav`), kind: 'silence' });
     }
@@ -137,13 +186,13 @@ app.post('/tts', (req, res) => {
       // 大题标题（中文声，1遍）—— 前面【无音效1】
       seq += 1;
       const h = `${String(seq).padStart(3, '0')}-head-${si}.mp3`;
-      synthCached(sec.heading, ZH, path.join(outDir, h));
+      synth(sec.heading, ZH, path.join(outDir, h));
       plan.push({ rel: h, kind: 'zh' });
       plan.push({ rel: silence(500, outDir, `_sh${si}.wav`), kind: 'silence' });
       if (sec.stem) {
         seq += 1;
         const st = `${String(seq).padStart(3, '0')}-stem-${si}.mp3`;
-        synthCached(sec.stem, ZH, path.join(outDir, st));
+        synth(sec.stem, ZH, path.join(outDir, st));
         plan.push({ rel: st, kind: 'zh' });
       }
 
@@ -151,23 +200,38 @@ app.post('/tts', (req, res) => {
         for (const it of sec.items) {
           seq += 1;
           const m = `${String(seq).padStart(3, '0')}-i${it.id}-m.mp3`;
-          synthCached(it.text, voiceFor('male', it.genderOverride), path.join(outDir, m));
+          synth(it.text, voiceFor('male', it.genderOverride), path.join(outDir, m));
           plan.push({ rel: m, kind: 'en' });
           plan.push({ rel: silence(2000, outDir, `_sb${seq}.wav`), kind: 'silence' });
           seq += 1;
           const f2 = `${String(seq).padStart(3, '0')}-i${it.id}-f.mp3`;
-          synthCached(it.text, voiceFor('female', it.genderOverride), path.join(outDir, f2));
+          synth(it.text, voiceFor('female', it.genderOverride), path.join(outDir, f2));
           plan.push({ rel: f2, kind: 'en' });
           if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
           plan.push({ rel: silence(5000, outDir, `_sa${seq}.wav`), kind: 'silence' });
         }
+        // 混合题型：同一"听句子"大题内的对话小题（编号 M:/W:）→ 整段读两遍
+        (sec.dialogues || []).forEach((grp, gi) => {
+          const rounds = grp.roundCount || 2;
+          for (let round = 0; round < rounds; round++) {
+            for (const line of grp.lines) {
+              seq += 1;
+              const f = `${String(seq).padStart(3, '0')}-i${grp.id}d${gi}r${round}-${line.tag}.mp3`;
+              synth(line.text, voiceFor(line.gender, null, line.voiceIndex), path.join(outDir, f));
+              plan.push({ rel: f, kind: 'en' });
+            }
+            if (round === 0) plan.push({ rel: silence(2000, outDir, `_sdi${gi}.wav`), kind: 'silence' });
+          }
+          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          plan.push({ rel: silence(5000, outDir, `_sdi${gi}-end.wav`), kind: 'silence' });
+        });
       } else if (sec.type === 'dialogue' || sec.type === 'longdialogue') {
         sec.dialogues.forEach((grp, gi) => {
           for (let round = 0; round < (grp.roundCount || 2); round++) {
             for (const line of grp.lines) {
               seq += 1;
               const f = `${String(seq).padStart(3, '0')}-d${gi}r${round}-${line.tag}.mp3`;
-              synthCached(line.text, voiceFor(line.gender, line.genderOverride), path.join(outDir, f));
+              synth(line.text, voiceFor(line.gender, line.genderOverride, line.voiceIndex), path.join(outDir, f));
               plan.push({ rel: f, kind: 'en' });
             }
             if (round === 0) plan.push({ rel: silence(2000, outDir, `_sr${si}-${gi}.wav`), kind: 'silence' });
@@ -178,12 +242,12 @@ app.post('/tts', (req, res) => {
       } else if (sec.type === 'shorttext') {
         seq += 1;
         const mf = `${String(seq).padStart(3, '0')}-st-m.mp3`;
-        synthCached(sec.paragraphs.join(' '), voiceFor('male'), path.join(outDir, mf));
+        synth(sec.paragraphs.join(' '), voiceFor('male'), path.join(outDir, mf));
         plan.push({ rel: mf, kind: 'en' });
         plan.push({ rel: silence(2000, outDir, `_sbt.wav`), kind: 'silence' });
         seq += 1;
         const ff = `${String(seq).padStart(3, '0')}-st-f.mp3`;
-        synthCached(sec.paragraphs.join(' '), voiceFor('female'), path.join(outDir, ff));
+        synth(sec.paragraphs.join(' '), voiceFor('female'), path.join(outDir, ff));
         plan.push({ rel: ff, kind: 'en' });
       }
 
@@ -196,11 +260,15 @@ app.post('/tts', (req, res) => {
     if (volume.closing) {
       seq += 1;
       const c = `${String(seq).padStart(3, '0')}-closing.mp3`;
-      synthCached(volume.closing, ZH, path.join(outDir, c));
+      synth(volume.closing, ZH, path.join(outDir, c));
       plan.push({ rel: c, kind: 'zh' });
       plan.push({ rel: silence(500, outDir, '_sc.wav'), kind: 'silence' });
     }
     if (sfx && sfx.sfx2) plan.push({ rel: copyInto(outDir, sfx.sfx2, 'sfx2'), kind: 'sfx' });
+
+    // 并发执行所有合成任务（并发度 4，不阻塞事件循环）
+    const CONCURRENCY = Number(process.env.TTS_CONCURRENCY || 4);
+    await runPool(jobs, CONCURRENCY, (job) => job());
 
     res.json({ ok: true, outDir, plan: plan.map((p) => p.rel), count: plan.length });
   } catch (e) {

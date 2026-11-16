@@ -14,10 +14,10 @@ const PAUSE_MS = {
   ending: 500
 };
 
-// 男声 / 女声（edge-tts 音色 ID）
+// 男声 / 女声（edge-tts 音色 ID，按 listening-audio 技能规定）
 const FEMALE_VOICE = 'zh-CN-XiaoxiaoNeural'; // 中文女声（题干用）
-const EN_MALE_VOICE = 'en-US-GuyNeural';      // 英文男声
-const EN_FEMALE_VOICE = 'en-US-AriaNeural';   // 英文女声
+const EN_MALE_VOICE = 'en-GB-RyanNeural';    // 英文男声（英式）
+const EN_FEMALE_VOICE = 'en-GB-SoniaNeural'; // 英文女声（英式）
 
 export interface RenderOptions {
   outDir: string;

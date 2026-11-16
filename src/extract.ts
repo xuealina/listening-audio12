@@ -3,8 +3,13 @@ export interface ExtractedBlock {
   paragraph?: string;
 }
 
+/** 去掉行首/行内 [男声]/[女声] 等音色指令标签，只保留真正要朗读的文本。 */
+export function stripVoiceTags(input: string): string {
+  return input.replace(/\[(男声|女声)\]\s*/g, '');
+}
+
 export function extractEnglishSentences(input: string): string[] {
-  const clean = input
+  const clean = stripVoiceTags(input)
     .replace(/\r\n/g, '\n')
     .trim();
   const parts = clean.split(/(?<=[.!?])\s+(?=[A-Z(])|\n+/g);

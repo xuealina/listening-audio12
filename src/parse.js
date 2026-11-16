@@ -19,9 +19,11 @@
 
 const NAME_GENDER = {
   // 男
-  mike: 'male', tom: 'male', binbin: 'male', peter: 'male', john: 'male', david: 'male', sam: 'male', mike: 'male',
+  mike: 'male', tom: 'male', binbin: 'male', peter: 'male', john: 'male', david: 'male', sam: 'male',
+  leo: 'male', bob: 'male', dave: 'male', mike: 'male',
   // 女
   linda: 'female', jane: 'female', may: 'female', annie: 'female', sarah: 'female', lisa: 'female', amy: 'female',
+  lily: 'female', anna: 'female', mum: 'female', mom: 'female', mary: 'female', jenny: 'female',
 };
 
 // 大题类型
@@ -112,14 +114,40 @@ function parseVolume(text, options = {}) {
 
     if (cur.type === 'sentences') {
       // 句子/单词：按编号或纯英文句
+      // 混合题型：编号行后若跟 M:/W:/人名: 标签 → 该编号是对话组，收进 cur.dialogues
       const numMatch = raw.match(/^(\d+)[\.、]\s*(.+)$/);
-      const sentenceText = numMatch ? numMatch[2] : parsed.text;
-      cur.items.push({
-        id: (numMatch ? numMatch[1] : String(cur.items.length + 1)),
-        text: sentenceText,
-        readRule: 'male-2s-female-ding-5s',
-        genderOverride: null, // 前端可点改
-      });
+      let content = numMatch ? numMatch[2] : parsed.text;
+
+      // 判断 content 是否以 M:/W:/人名: 开头（即这一编号小题是对话）
+      const tagProbe = content.match(/^(M|W|[A-Za-z]+)\s*[:：]\s*(.+)$/);
+      if (numMatch && tagProbe) {
+        // 对话组：编号 = 题号，首行标签
+        const gid = numMatch[1];
+        const g = cur.dialogues[cur.dialogues.length - 1];
+        if (!g || g.id !== gid) {
+          cur.dialogues.push({ id: gid, lines: [], roundCount: 2 });
+          const gg = cur.dialogues[cur.dialogues.length - 1];
+          gg.lines.push({ tag: tagProbe[1], gender: tagProbe[1] === 'M' ? 'male' : tagProbe[1] === 'W' ? 'female' : (NAME_GENDER[tagProbe[1].toLowerCase()] || 'unknown'), text: tagProbe[2].trim() });
+        }
+      } else if (!numMatch && parsed.tag) {
+        // 未编号的 M:/W:/人名 行 → 归入最近的对话组
+        const g = cur.dialogues[cur.dialogues.length - 1];
+        if (g) {
+          g.lines.push({ tag: parsed.tag, gender: parsed.gender, text: parsed.text });
+        } else {
+          // 兜底：没有编号却出现标签，自建一组
+          cur.dialogues.push({ id: String(cur.dialogues.length + 1), lines: [{ tag: parsed.tag, gender: parsed.gender, text: parsed.text }], roundCount: 2 });
+        }
+      } else {
+        // 普通句子/单词
+        const sentenceText = numMatch ? numMatch[2] : parsed.text;
+        cur.items.push({
+          id: (numMatch ? numMatch[1] : String(cur.items.length + 1)),
+          text: sentenceText,
+          readRule: 'male-2s-female-ding-5s',
+          genderOverride: null,
+        });
+      }
     } else if (cur.type === 'dialogue' || cur.type === 'longdialogue') {
       // 对话：按 M/W/人名 分组，遇到空行或新题号切换
       if (parsed.tag) {
@@ -143,6 +171,27 @@ function parseVolume(text, options = {}) {
   // 给短文套读法
   for (const s of sections) {
     if (s.type === 'shorttext') s.readRule = 'whole-male-2s-female';
+  }
+
+  // 给对话行分配 voiceIndex（同一 section 内按性别首次出现顺序 0,1,2...）
+  for (const s of sections) {
+    const maleOrder = [];  // 该 section 内 male 角色出现顺序
+    const femaleOrder = []; // 该 section 内 female 角色出现顺序
+    for (const grp of (s.dialogues || [])) {
+      for (const line of grp.lines) {
+        const gender = line.gender || 'unknown';
+        const key = line.tag ? line.tag.toLowerCase() : null;
+        if (gender === 'male') {
+          if (key && !maleOrder.includes(key)) maleOrder.push(key);
+          line.voiceIndex = key ? maleOrder.indexOf(key) : 0;
+        } else if (gender === 'female') {
+          if (key && !femaleOrder.includes(key)) femaleOrder.push(key);
+          line.voiceIndex = key ? femaleOrder.indexOf(key) : 0;
+        } else {
+          line.voiceIndex = 0;
+        }
+      }
+    }
   }
 
   return {
