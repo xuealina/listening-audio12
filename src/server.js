@@ -197,7 +197,10 @@ app.post('/tts', async (req, res) => {
       }
 
       if (sec.type === 'sentences') {
+        const totalSub = sec.items.length + (sec.dialogues || []).length; // 大题内小题总数
+        let subDone = 0;
         for (const it of sec.items) {
+          subDone += 1;
           seq += 1;
           const m = `${String(seq).padStart(3, '0')}-i${it.id}-m.mp3`;
           synth(it.text, voiceFor('male', it.genderOverride), path.join(outDir, m));
@@ -207,11 +210,16 @@ app.post('/tts', async (req, res) => {
           const f2 = `${String(seq).padStart(3, '0')}-i${it.id}-f.mp3`;
           synth(it.text, voiceFor('female', it.genderOverride), path.join(outDir, f2));
           plan.push({ rel: f2, kind: 'en' });
-          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          // 叮咚只在"同一大题内、下一小题开始前"加；本大题最后一小题后不加（大题标题前无叮咚）
+          const isLastSubInSection = subDone >= totalSub && !(sec.dialogues || []).length;
+          if (!isLastSubInSection) {
+            if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          }
           plan.push({ rel: silence(5000, outDir, `_sa${seq}.wav`), kind: 'silence' });
         }
         // 混合题型：同一"听句子"大题内的对话小题（编号 M:/W:）→ 整段读两遍
         (sec.dialogues || []).forEach((grp, gi) => {
+          subDone += 1;
           const rounds = grp.roundCount || 2;
           for (let round = 0; round < rounds; round++) {
             for (const line of grp.lines) {
@@ -222,10 +230,14 @@ app.post('/tts', async (req, res) => {
             }
             if (round === 0) plan.push({ rel: silence(2000, outDir, `_sdi${gi}.wav`), kind: 'silence' });
           }
-          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          const isLastSubInSection = subDone >= totalSub;
+          if (!isLastSubInSection) {
+            if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          }
           plan.push({ rel: silence(5000, outDir, `_sdi${gi}-end.wav`), kind: 'silence' });
         });
       } else if (sec.type === 'dialogue' || sec.type === 'longdialogue') {
+        const grpCount = sec.dialogues.length;
         sec.dialogues.forEach((grp, gi) => {
           for (let round = 0; round < (grp.roundCount || 2); round++) {
             for (const line of grp.lines) {
@@ -236,7 +248,10 @@ app.post('/tts', async (req, res) => {
             }
             if (round === 0) plan.push({ rel: silence(2000, outDir, `_sr${si}-${gi}.wav`), kind: 'silence' });
           }
-          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          // 叮咚只在"同一大题内、下一组对话开始前"加；本大题最后一组后不加（大题标题前无叮咚）
+          if (gi < grpCount - 1) {
+            if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          }
           plan.push({ rel: silence(5000, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
         });
       } else if (sec.type === 'shorttext') {
@@ -259,7 +274,7 @@ app.post('/tts', async (req, res) => {
           plan.push({ rel: ff, kind: 'en' });
         }
 
-        // 有标注段：每段用该角色音色读两遍（同音色），段间叮咚+5s
+        // 有标注段：每段用该角色音色读两遍（同音色），段间叮咚+5s（本大题最后一段后不加叮咚）
         tagged.forEach((p, ti) => {
           const vi = p.voiceIndex || 0;
           const text = p.text;
@@ -270,13 +285,10 @@ app.post('/tts', async (req, res) => {
             plan.push({ rel: f, kind: 'en' });
           }
           plan.push({ rel: silence(2000, outDir, `_sbt-${p.tag.toLowerCase()}.wav`), kind: 'silence' });
-          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          const isLast = ti >= tagged.length - 1;
+          if (!isLast && sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
           plan.push({ rel: silence(5000, outDir, `_sbt-end-${p.tag.toLowerCase()}.wav`), kind: 'silence' });
         });
-      }
-
-      if (si < volume.sections.length - 1 && sfx && sfx.ding) {
-        // 大题之间叮咚（不重复）
       }
     });
 
