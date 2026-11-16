@@ -8,7 +8,7 @@
 | 项 | 值 |
 |---|---|
 | TTS | `python -m edge_tts`（edge-tts 7.x；npm 旧版 1.0.1 密钥失效会 403，勿用） |
-| 拼接 | `ffmpeg`（合成静音/音效、filter_complex concat） |
+| 拼接 | `ffmpeg`（合成静音/音效；**concat 解复用器**列表文件合并整卷，比 filter_complex 更稳） |
 | 男声音色池 | `en-GB-RyanNeural`(vi=0,默认) / `en-GB-ThomasNeural`(vi=1) / `en-US-AndrewNeural`(vi=2) / `en-US-GuyNeural`(vi=3) |
 | 女声音色池 | `en-GB-SoniaNeural`(vi=0,默认) / `en-GB-LibbyNeural`(vi=1) / `en-GB-MaisieNeural`(vi=2) / `en-US-AvaNeural`(vi=3) |
 | 中文音色 | `zh-CN-XiaoxiaoNeural`（晓晓；卷级大标题 / 大题标题 / 题干指令 / 结束语，固定一个不切换） |
@@ -19,10 +19,10 @@
 ```
 [音效1] → 卷级大标题（如"第一单元闯关测试卷"，中文声读，**只读 1 遍**）
    ↓
-一、听句子/单词…（中文声读大题标题，无音效1）→ 题干指令（1遍）→ 句子男女双读…
-二、听对话…（中文声读大题标题，无音效1）→ 题干指令（1遍）→ 对话…
-三、听长对话…（中文声读大题标题，无音效1）→ 题干指令（1遍）→ 长对话…
-四、听短文…（中文声读大题标题，无音效1）→ 题干指令（1遍）→ 短文…
+一、听句子/单词…（中文声读大题标题，无音效1）→ 题干指令（1遍）→ 每个小题：[叮咚]→"Number N"→内容…
+二、听对话…（中文声读大题标题，无音效1）→ 题干指令（1遍）→ 每个小题：[叮咚]→"Number N"→该组读两遍…（单组长对话则无叮咚）
+三、听长对话…（中文声读大题标题，无音效1）→ 题干指令（1遍）→ 整段按角色音色读两遍（前后中无叮咚）…
+四、听短文…（中文声读大题标题，无音效1）→ 题干指令（1遍）→ 整段读（带 M:/W: 标注则该角色音色读两遍，否则男→2s→女）…
    ↓
 "听力部分到此结束"（中文声读） → [结尾音效2]
 ```
@@ -106,17 +106,19 @@ afterItem    = 5000ms   # 小题结束后固定停顿
 - **单句小题**（如 1/2/3）：`[叮咚]→"Number N"→ 男→2s→女 → 5s`
 - **对话小题**（如 4/5）：`[叮咚]→"Number N"→ 整段按对应音色读一遍 → 2s → 再读一遍 → 5s`（长对话读法，但作为该大题内的小题仍带前导叮咚+题号）
 - **M:/W: 标签不生成音频**：只用来定音色，不朗读
+- **⚠️ 顺序：单句小题与对话小题必须按题号交错合成**（`items` 与 `dialogues` 合并后按 `no` 排序），不能"先所有单句、后所有对话"。否则会出现 1,2,3,5,4 错乱（第4对话被排到第5之后）。
+  - 正确顺序示例：`1单 → 2单 → 3单 → 4对话 → 5单`
 - **示例**：
   ```
-  四、听录音，根据所听内容给下列事物涂色。录音读两遍。
-  1. Look! The bird is blue and yellow.   ← [叮咚]→"Number 1"→ 男→2s→女 → 5s
-  2. Let's draw a pink pig.               ← [叮咚]→"Number 2"→ 男→2s→女 → 5s
-  3. We can see a green pencil.           ← [叮咚]→"Number 3"→ 男→2s→女 → 5s
-  4. W: What colour is the pear?          ← [叮咚]→"Number 4"→ 第1遍[女+男]→2s→第2遍 → 5s
-     M: It's yellow.
-  5. M: What colour is the toy bear?      ← [叮咚]→"Number 5"→ 第1遍[男+女]→2s→第2遍 → 5s
-     W: It's purple.
+  五、听录音，判断下列图片与所听内容是否相符。录音读两遍。
+  1. Jump like a rabbit.            ← [叮咚]→"Number 1"→ 男→2s→女 → 5s
+  2. This is my grandmother.        ← [叮咚]→"Number 2"→ 男→2s→女 → 5s
+  3. I speak with joy.              ← [叮咚]→"Number 3"→ 男→2s→女 → 5s
+  4. W: How old are you?            ← [叮咚]→"Number 4"→ 第1遍[W+M]→2s→第2遍 → 5s
+     M: I'm eight years old.
+  5. We can water small flowers.    ← [叮咚]→"Number 5"→ 男→2s→女 → 5s
   ```
+  （注意第5小题是**单句**、排在第4对话小题**之后**，按题号顺序正确）
 
 ## 3. 人名→性别映射（`NAME_GENDER`）
 
@@ -135,7 +137,7 @@ afterItem    = 5000ms   # 小题结束后固定停顿
 | `longdialogue-audio.js` | ③ 听长对话：整段按角色音色读两遍，前后中无叮咚、不读题号 |
 | `shorttext-audio.js` | ④ 听短文：整段男 → 2s → 女 |
 | `make-sfx.js` | 本地合成 3 个音效（无网时） |
-| `concat-full.js` | 合并整卷：开头[音效1]+卷级大标题 → 四大题（大题间叮咚+5s，各题无音效1）→ "听力部分到此结束" + [结尾音效2] |
+| `concat-full.js` | 合并整卷：concat 解复用器（列表文件）+ 唯一输出名 `full-<ts>.mp3`，校验输入非空；开头[音效1]+卷级大标题 → 各大题（大题间无额外叮咚，叮咚只随小题号）→ "听力部分到此结束" + [结尾音效2] |
 
 ## 5. 使用流程
 
@@ -156,10 +158,16 @@ node scripts/concat-full.js "第一单元听力-整卷.mp3"
 ## 6. 工程注意事项
 
 - 中文目录路径：ffmpeg 用 `-cwd <输出目录>` + 纯文件名，避免 `file '...'` 列表里中文导致"非法字节序列"。
-- 逐句先合成 mp3，再用 `filter_complex concat` 合并（比 concat demuxer 稳）。
+- 逐句先合成 mp3，再用 **concat 解复用器（列表文件 `concat-list.txt`）** 合并（400+ 段时比 `filter_complex` 拼 400 个 `-i` 更稳、命令行更短；旧版用 filter_complex 在大卷会失败/超短命令行）。
+- 拼接输出用**唯一名** `full-<时间戳>.mp3`（避免与输入文件冲突的 "Output same as Input"；调用方可另传 `finalName` 复制一份）。
+- 拼接前**校验每个输入存在且非空**（空 wav/mp3 会导致"零碎"或失败，整卷不产出 → 前端误以为没生成）。
 - 旧成品 mp3 被占用（present 过）时，输出改用新文件名，不强行删旧文件。
 - edge-tts 失败多为网络 403，换 Python 版 7.x 可解。
 - **音效1/音效2 各只在整卷出现一次**（分别在卷级大标题前、"听力部分到此结束"后）；大题之间只用叮咚，不用音效1/2。
 - **edge-tts 中文传参**：Windows 控制台默认 GBK 码页，`--text` 直传中文会乱码。解法：写临时 UTF-8 文件 + `python -m edge_tts -f <文件>` 入参，彻底绕开码页。
 - **并发合成**：`server.js` 的 `/tts` 端点已改异步 + 并发池（默认 4 并发，`TTS_CONCURRENCY` 可调），不再阻塞事件循环。整卷 49 项 ~18s 完成。
 - **音色池**：同一 section 内多角色按首次出现顺序取池内不同音色（`voiceIndex` 由 `parse.js` 自动分配），跨 section 独立。池外（>4 个同性别角色）回退到池内最后一个音色。
+- **混合题型交错**：`/tts` 对 `sentences` 大题把 `items`（单句）与 `dialogues`（M/W 对话小题）合并后**按题号 `no` 排序**再依次合成，保证 1,2,3,4,5 顺序（避免"先单句后对话"导致 1,2,3,5,4 错乱）。
+- **前端下载**：`/concat` 返回 `final`（`audio-web/run-xxx/full-xxx.mp3`，正斜杠）；前端用 `fetch /files/<final> → blob → a.download` 程序化下载（不用 `target=_blank`，避免新标签页播放而非下载）。`/files` 静态服务 ROOT。
+- **缓存**：`index.html` 走 `Cache-Control: no-store`，确保浏览器拿到最新版（旧缓存页会导致下载"没反应"）。
+- **前端展示**：混合题型（`sentences`）的解析树须同时渲染 `items` 与 `dialogues`（按题号交错），否则对话小题在网页上"看不见"，误以为没生成。
