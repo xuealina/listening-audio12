@@ -240,15 +240,39 @@ app.post('/tts', async (req, res) => {
           plan.push({ rel: silence(5000, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
         });
       } else if (sec.type === 'shorttext') {
-        seq += 1;
-        const mf = `${String(seq).padStart(3, '0')}-st-m.mp3`;
-        synth(sec.paragraphs.join(' '), voiceFor('male'), path.join(outDir, mf));
-        plan.push({ rel: mf, kind: 'en' });
-        plan.push({ rel: silence(2000, outDir, `_sbt.wav`), kind: 'silence' });
-        seq += 1;
-        const ff = `${String(seq).padStart(3, '0')}-st-f.mp3`;
-        synth(sec.paragraphs.join(' '), voiceFor('female'), path.join(outDir, ff));
-        plan.push({ rel: ff, kind: 'en' });
+        // 短文：有 M:/W: 标注 → 该段用该角色音色读两遍（同音色）；无标注 → 男→2s→女
+        const paras = sec.paragraphs || [];
+        const tagged = paras.filter((p) => p.tag);
+        const untagged = paras.filter((p) => !p.tag);
+
+        // 无标注段：整段 男→2s→女（保持原逻辑）
+        if (untagged.length > 0) {
+          const text = untagged.map((p) => p.text).join(' ');
+          seq += 1;
+          const mf = `${String(seq).padStart(3, '0')}-st-m.mp3`;
+          synth(text, voiceFor('male'), path.join(outDir, mf));
+          plan.push({ rel: mf, kind: 'en' });
+          plan.push({ rel: silence(2000, outDir, `_sbt-untagged.wav`), kind: 'silence' });
+          seq += 1;
+          const ff = `${String(seq).padStart(3, '0')}-st-f.mp3`;
+          synth(text, voiceFor('female'), path.join(outDir, ff));
+          plan.push({ rel: ff, kind: 'en' });
+        }
+
+        // 有标注段：每段用该角色音色读两遍（同音色），段间叮咚+5s
+        tagged.forEach((p, ti) => {
+          const vi = p.voiceIndex || 0;
+          const text = p.text;
+          for (let round = 0; round < 2; round++) {
+            seq += 1;
+            const f = `${String(seq).padStart(3, '0')}-st-${p.tag.toLowerCase()}-r${round}.mp3`;
+            synth(text, voiceFor(p.gender, null, vi), path.join(outDir, f));
+            plan.push({ rel: f, kind: 'en' });
+          }
+          plan.push({ rel: silence(2000, outDir, `_sbt-${p.tag.toLowerCase()}.wav`), kind: 'silence' });
+          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          plan.push({ rel: silence(5000, outDir, `_sbt-end-${p.tag.toLowerCase()}.wav`), kind: 'silence' });
+        });
       }
 
       if (si < volume.sections.length - 1 && sfx && sfx.ding) {

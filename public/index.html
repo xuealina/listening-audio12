@@ -144,7 +144,14 @@ async function render(tree) {
         d.appendChild(g);
       });
     } else if (sec.type === 'shorttext') {
-      sec.paragraphs.forEach(p => { const n = { text: p, gender:'male', genderOverride:null }; d.appendChild(lineNode(n, '整段 男→2s→女')); });
+      sec.paragraphs.forEach(p => {
+        const text = typeof p === 'string' ? p : p.text;
+        const gender = typeof p === 'string' ? 'male' : (p.gender || 'male');
+        const tag = (typeof p !== 'string' && p.tag) ? p.tag + ': ' : '';
+        const rule = p.tag ? `整段 ${p.tag} 同音色读2遍` : '整段 男→2s→女';
+        const n = { text: tag + text, gender, genderOverride: null };
+        d.appendChild(lineNode(n, rule));
+      });
     }
     sec.warnings.forEach(w => { const x = document.createElement('div'); x.className='warn'; x.textContent = '⚠ ' + w; d.appendChild(x); });
     root.appendChild(d);

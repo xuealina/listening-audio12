@@ -164,13 +164,38 @@ function parseVolume(text, options = {}) {
         }
       }
     } else if (cur.type === 'shorttext') {
-      cur.paragraphs.push(parsed.text);
+      // 短文：行首 M:/W:/人名 标注 → 该段用该角色音色读两遍（同音色）；无标注 → 男→2s→女
+      if (parsed.tag) {
+        cur.paragraphs.push({
+          tag: parsed.tag,
+          gender: parsed.gender,
+          text: parsed.text,
+          voiceIndex: null, // 后处理时按 section 内性别顺序分配
+        });
+      } else {
+        cur.paragraphs.push({ tag: null, gender: null, text: parsed.text, voiceIndex: null });
+      }
     }
   }
 
-  // 给短文套读法
+  // 给短文套读法 + 分配 voiceIndex
   for (const s of sections) {
-    if (s.type === 'shorttext') s.readRule = 'whole-male-2s-female';
+    if (s.type === 'shorttext') {
+      s.readRule = 'whole-male-2s-female';
+      const maleOrder = [];
+      const femaleOrder = [];
+      for (const p of s.paragraphs) {
+        if (p.tag && p.gender === 'male') {
+          const key = p.tag.toLowerCase();
+          if (!maleOrder.includes(key)) maleOrder.push(key);
+          p.voiceIndex = maleOrder.indexOf(key);
+        } else if (p.tag && p.gender === 'female') {
+          const key = p.tag.toLowerCase();
+          if (!femaleOrder.includes(key)) femaleOrder.push(key);
+          p.voiceIndex = femaleOrder.indexOf(key);
+        }
+      }
+    }
   }
 
   // 给对话行分配 voiceIndex（同一 section 内按性别首次出现顺序 0,1,2...）
