@@ -21,6 +21,7 @@
   .sec h3 { margin:0 0 6px; font-size:15px; color:#58a6ff; }
   .sec .stem { color:#8b949e; font-size:13px; margin:4px 0; }
   .line { font-size:14px; padding:3px 0; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .line-group { margin:2px 0 6px 6px; padding:4px 8px; border-left:2px solid #30363d; border-radius:4px; background:#161b22; }
   .tag { background:#21262d; border-radius:4px; padding:1px 7px; font-size:12px; color:#7ee787; }
   .tag.unknown { background:#da3633; color:#fff; }
   .tag.male { background:#1f6feb; color:#fff; }
@@ -135,7 +136,24 @@ async function render(tree) {
     d.innerHTML = h;
 
     if (sec.type === 'sentences') {
-      sec.items.forEach(it => d.appendChild(lineNode(it, '男→2s→女→叮咚→5s')));
+      // 混合题型：单句小题 + M/W 对话小题都要显示（按题号）
+      const all = [];
+      sec.items.forEach(it => all.push({ id: it.id, kind: 'sent', obj: it, rule: '男→2s→女→叮咚→5s' }));
+      (sec.dialogues || []).forEach(grp => all.push({ id: grp.id, kind: 'dlg', obj: grp, rule: '整段读2遍(长对话规则)' }));
+      all.sort((a, b) => { const na = parseInt(a.id), nb = parseInt(b.id); return (isNaN(na) ? 999 : na) - (isNaN(nb) ? 999 : nb); });
+      all.forEach(x => {
+        if (x.kind === 'sent') {
+          d.appendChild(lineNode(x.obj, x.rule));
+        } else {
+          const g = document.createElement('div');
+          g.className = 'line-group';
+          const num = document.createElement('span'); num.className = 'num'; num.textContent = x.id + '.';
+          const rule = document.createElement('span'); rule.className = 'rule'; rule.textContent = ' 对话（读2遍）：';
+          g.appendChild(num); g.appendChild(rule);
+          x.obj.lines.forEach(l => g.appendChild(lineNode(l, '')));
+          d.appendChild(g);
+        }
+      });
     } else if (sec.type === 'dialogue' || sec.type === 'longdialogue') {
       sec.dialogues.forEach((grp, gi) => {
         const g = document.createElement('div');
