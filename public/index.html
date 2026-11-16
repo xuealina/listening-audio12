@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/png" href="/favicon.png">
 <title>听力音频生成</title>
 <style>
   * { box-sizing: border-box; }
@@ -91,7 +92,9 @@ document.getElementById('btn-gen').onclick = generate;
 // 可靠下载：把 mp3 拉成 blob 再触发下载（download 属性对同域有效，blob 更稳）
 window.downloadBlob = async function(url, filename) {
   const r = await fetch(url);
+  if (!r.ok) throw new Error('拉取音频失败 HTTP ' + r.status + '（' + url + '）');
   const blob = await r.blob();
+  if (!blob.size) throw new Error('音频内容为空（0 字节）');
   const obj = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = obj; a.download = filename;
@@ -223,18 +226,25 @@ async function generate() {
   a.controls = true; a.src = url;
   box.appendChild(a);
   const dl = document.getElementById('btn-dl');
+  dl.textContent = '⬇ 下载整卷 mp3（' + ((TREE.volumeTitle || 'listening').slice(0, 12)) + '）';
   // 走 fetch→blob 强制下载（最稳，不依赖 target/_blank；同域跨域都生效）
   dl.onclick = async () => {
     dl.style.pointerEvents = 'none';
+    dl.style.opacity = '0.6';
+    status('⏳ 正在准备下载 ' + url + ' …');
     try {
       await window.downloadBlob(url, (TREE.volumeTitle || 'listening') + '.mp3');
-      status('已触发下载：' + (TREE.volumeTitle || 'listening') + '.mp3');
+      status('✅ 已开始下载：' + (TREE.volumeTitle || 'listening') + '.mp3（请到浏览器下载列表查看）');
     } catch (e) {
-      // 兜底：blob 失败则回退到 /download 直链
-      window.location.href = API + '/download?file=' + encodeURIComponent(cj.final);
-      status('blob 下载失败，已尝试直链下载。');
+      // 兜底：blob 失败则回退到 /download 直链（强制下载头）
+      status('⚠️ blob 下载失败：' + e.message + '。改用直链下载…');
+      const a2 = document.createElement('a');
+      a2.href = API + '/download?file=' + encodeURIComponent(cj.final);
+      a2.download = (TREE.volumeTitle || 'listening') + '.mp3';
+      a2.click();
     }
     dl.style.pointerEvents = 'auto';
+    dl.style.opacity = '1';
   };
   dl.style.display = 'inline-block';
   status('完成（' + gj.count + ' 段）。试听上方播放器，点「下载整卷 mp3」保存。');

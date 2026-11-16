@@ -205,54 +205,54 @@ app.post('/tts', async (req, res) => {
       }
 
       if (sec.type === 'sentences') {
-        const totalSub = sec.items.length + (sec.dialogues || []).length; // 大题内小题总数
-        let subDone = 0;
-        for (const it of sec.items) {
-          subDone += 1;
-          // 每个小题号前：叮咚（题1 也要）
+        // 混合题型：单句小题(items) 与 对话小题(dialogues) 按题号交错处理
+        const subs = [];
+        for (const it of (sec.items || [])) subs.push({ no: it.id, kind: 'sent', data: it });
+        for (const grp of (sec.dialogues || [])) subs.push({ no: grp.id, kind: 'dlg', data: grp });
+        subs.sort((a, b) => {
+          const na = parseInt(a.no, 10), nb = parseInt(b.no, 10);
+          if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+          return String(a.no).localeCompare(String(b.no));
+        });
+        for (const sub of subs) {
+          // 每个小题号前：叮咚
           if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
           // 读出题号 "Number N"
           seq += 1;
-          const numF = `${String(seq).padStart(3, '0')}-i${it.id}-num.mp3`;
-          synth(numberWord(it.id), voiceFor('female', null, 0), path.join(outDir, numF));
+          const numF = `${String(seq).padStart(3, '0')}-i${sub.no}-num.mp3`;
+          synth(numberWord(sub.no), voiceFor('female', null, 0), path.join(outDir, numF));
           plan.push({ rel: numF, kind: 'en' });
           plan.push({ rel: silence(500, outDir, `_sn${seq}.wav`), kind: 'silence' });
-          // 内容：男→2s→女
-          seq += 1;
-          const m = `${String(seq).padStart(3, '0')}-i${it.id}-m.mp3`;
-          synth(it.text, voiceFor('male', it.genderOverride), path.join(outDir, m));
-          plan.push({ rel: m, kind: 'en' });
-          plan.push({ rel: silence(2000, outDir, `_sb${seq}.wav`), kind: 'silence' });
-          seq += 1;
-          const f2 = `${String(seq).padStart(3, '0')}-i${it.id}-f.mp3`;
-          synth(it.text, voiceFor('female', it.genderOverride), path.join(outDir, f2));
-          plan.push({ rel: f2, kind: 'en' });
-          // 大题内非最后一小题 → 5s 停顿（下一小题前另有叮咚）；最后一小题后也 5s（接下一大题标题）
-          plan.push({ rel: silence(5000, outDir, `_sa${seq}.wav`), kind: 'silence' });
-        }
-        // 混合题型：同一"听句子"大题内的对话小题（编号 M:/W:）→ 整段读两遍
-        (sec.dialogues || []).forEach((grp, gi) => {
-          subDone += 1;
-          // 每个小题号前：叮咚
-          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
-          // 读出题号
-          seq += 1;
-          const numF = `${String(seq).padStart(3, '0')}-i${grp.id}-num.mp3`;
-          synth(numberWord(grp.id), voiceFor('female', null, 0), path.join(outDir, numF));
-          plan.push({ rel: numF, kind: 'en' });
-          plan.push({ rel: silence(500, outDir, `_sdi${gi}-n.wav`), kind: 'silence' });
-          const rounds = grp.roundCount || 2;
-          for (let round = 0; round < rounds; round++) {
-            for (const line of grp.lines) {
-              seq += 1;
-              const f = `${String(seq).padStart(3, '0')}-i${grp.id}d${gi}r${round}-${line.tag}.mp3`;
-              synth(line.text, voiceFor(line.gender, null, line.voiceIndex), path.join(outDir, f));
-              plan.push({ rel: f, kind: 'en' });
+
+          if (sub.kind === 'sent') {
+            const it = sub.data;
+            // 内容：男→2s→女
+            seq += 1;
+            const m = `${String(seq).padStart(3, '0')}-i${it.id}-m.mp3`;
+            synth(it.text, voiceFor('male', it.genderOverride), path.join(outDir, m));
+            plan.push({ rel: m, kind: 'en' });
+            plan.push({ rel: silence(2000, outDir, `_sb${seq}.wav`), kind: 'silence' });
+            seq += 1;
+            const f2 = `${String(seq).padStart(3, '0')}-i${it.id}-f.mp3`;
+            synth(it.text, voiceFor('female', it.genderOverride), path.join(outDir, f2));
+            plan.push({ rel: f2, kind: 'en' });
+          } else {
+            // 对话小题：整段按角色音色读两遍（长对话读法）
+            const grp = sub.data;
+            const rounds = grp.roundCount || 2;
+            for (let round = 0; round < rounds; round++) {
+              for (const line of grp.lines) {
+                seq += 1;
+                const f = `${String(seq).padStart(3, '0')}-i${grp.id}r${round}-${line.tag}.mp3`;
+                synth(line.text, voiceFor(line.gender, null, line.voiceIndex), path.join(outDir, f));
+                plan.push({ rel: f, kind: 'en' });
+              }
+              if (round === 0) plan.push({ rel: silence(2000, outDir, `_sdi${sub.no}.wav`), kind: 'silence' });
             }
-            if (round === 0) plan.push({ rel: silence(2000, outDir, `_sdi${gi}.wav`), kind: 'silence' });
           }
-          plan.push({ rel: silence(5000, outDir, `_sdi${gi}-end.wav`), kind: 'silence' });
-        });
+          // 小题结束后 5s 停顿（接下一小题的叮咚 / 下一大题标题）
+          plan.push({ rel: silence(5000, outDir, `_sa${sub.no}.wav`), kind: 'silence' });
+        }
       } else if (sec.type === 'dialogue' || sec.type === 'longdialogue') {
         // 长对话规则：整段按各角色音色完整读一遍 → 停顿 2s → 再完整读一遍
         // 对话前/中/后都不加叮咚，不读题号。适用：longdialogue 类型，或 dialogue 且仅 1 组（整段连贯）
