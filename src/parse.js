@@ -149,19 +149,35 @@ function parseVolume(text, options = {}) {
         });
       }
     } else if (cur.type === 'dialogue' || cur.type === 'longdialogue') {
-      // 对话：按 M/W/人名 分组，遇到空行或新题号切换
+      // 对话分组：同一大题内的连续 M/W/人名 行默认归入**同一组**（一整段连贯对话）。
+      // 只有遇到显式"听第 N 段/组"或编号题号（1. 2. 3.）时才开新组。
+      const subMarker = raw.match(/^(听第\s*\d+\s*[段组]|第\s*\d+\s*[段组]|\d+[\.、])\s*/);
+      if (subMarker && subMarker[0].trim()) {
+        // 新小题号/段标记 → 开新组
+        const grpNo = subMarker[0].match(/\d+/);
+        const no = grpNo ? grpNo[0] : String(cur.dialogues.length + 1);
+        cur.dialogues.push({ id: no, lines: [], roundCount: 2 });
+        raw = raw.replace(subMarker[0], ''); // 去掉题号前缀，剩下可能是 M:/W: 行
+      }
       if (parsed.tag) {
-        const group = cur.dialogues[cur.dialogues.length - 1];
-        // 简单策略：每个连续 M/W 块算一组（这里按"换一组"标记：当再次出现 M 且上一组已含完整问答时开新组）
-        if (!group || group.lines.length >= 2) {
-          cur.dialogues.push({ lines: [], roundCount: 2 });
+        let g = cur.dialogues[cur.dialogues.length - 1];
+        if (!g) {
+          g = { id: String(cur.dialogues.length + 1), lines: [], roundCount: 2 };
+          cur.dialogues.push(g);
         }
-        const g = cur.dialogues[cur.dialogues.length - 1];
         g.lines.push({ tag: parsed.tag, gender: parsed.gender, text: parsed.text });
         if (parsed.gender === 'unknown') {
           unknownNames.add(parsed.tag);
           cur.warnings.push(`未识别人名「${parsed.tag}」，默认男声，请在界面标注`);
         }
+      } else if (raw.trim() && isEnglish(raw)) {
+        // 无 M/W 标签但是英文（续行）→ 归入当前组
+        let g = cur.dialogues[cur.dialogues.length - 1];
+        if (!g) {
+          g = { id: String(cur.dialogues.length + 1), lines: [], roundCount: 2 };
+          cur.dialogues.push(g);
+        }
+        g.lines.push({ tag: null, gender: null, text: raw.trim() });
       }
     } else if (cur.type === 'shorttext') {
       // 短文：行首 M:/W:/人名 标注 → 该段用该角色音色读两遍（同音色）；无标注 → 男→2s→女

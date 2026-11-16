@@ -254,17 +254,12 @@ app.post('/tts', async (req, res) => {
           plan.push({ rel: silence(5000, outDir, `_sdi${gi}-end.wav`), kind: 'silence' });
         });
       } else if (sec.type === 'dialogue' || sec.type === 'longdialogue') {
+        // 长对话规则：整段按各角色音色完整读一遍 → 停顿 2s → 再完整读一遍
+        // 对话前/中/后都不加叮咚，不读题号。适用：longdialogue 类型，或 dialogue 且仅 1 组（整段连贯）
+        const isLongDialogue = sec.type === 'longdialogue' || sec.dialogues.length <= 1;
         sec.dialogues.forEach((grp, gi) => {
-          // 每个小题（第 N 段/组对话）号前：叮咚
-          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
-          // 读出题号（按组序号）
-          const grpNo = grp.id || String(gi + 1);
-          seq += 1;
-          const numF = `${String(seq).padStart(3, '0')}-d${gi}-num.mp3`;
-          synth(numberWord(grpNo), voiceFor('female', null, 0), path.join(outDir, numF));
-          plan.push({ rel: numF, kind: 'en' });
-          plan.push({ rel: silence(500, outDir, `_sd${gi}-n.wav`), kind: 'silence' });
-          for (let round = 0; round < (grp.roundCount || 2); round++) {
+          const rounds = grp.roundCount || 2;
+          for (let round = 0; round < rounds; round++) {
             for (const line of grp.lines) {
               seq += 1;
               const f = `${String(seq).padStart(3, '0')}-d${gi}r${round}-${line.tag}.mp3`;
@@ -273,7 +268,15 @@ app.post('/tts', async (req, res) => {
             }
             if (round === 0) plan.push({ rel: silence(2000, outDir, `_sr${si}-${gi}.wav`), kind: 'silence' });
           }
-          plan.push({ rel: silence(5000, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
+          if (isLongDialogue) {
+            // 长对话：对话后无叮咚，仅正常停顿（接下一大题标题/下一段）
+            plan.push({ rel: silence(500, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
+          } else {
+            // 普通听对话多组：组间（非最后一组）加叮咚+题号，最后一组后仅停顿
+            const isLastGroup = gi >= sec.dialogues.length - 1;
+            if (!isLastGroup && sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+            plan.push({ rel: silence(5000, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
+          }
         });
       } else if (sec.type === 'shorttext') {
         // 短文：有 M:/W: 标注 → 该段用该角色音色读两遍（同音色）；无标注 → 男→2s→女
