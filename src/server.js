@@ -53,6 +53,14 @@ function voiceFor(gender, override, voiceIndex) {
   return ZH; // 中文/unknown 默认中文声（unknown 前端应已标红）
 }
 
+// 题号朗读文本：数字 → "Number one" / "Number two" …
+const NUM_WORDS = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve'];
+function numberWord(n) {
+  const idx = Number(n);
+  if (idx >= 0 && idx < NUM_WORDS.length) return 'Number ' + NUM_WORDS[idx];
+  return 'Number ' + n; // 兜底
+}
+
 function cacheKey(text, voice) {
   return crypto.createHash('sha1').update(text + '::' + voice).digest('hex');
 }
@@ -201,6 +209,15 @@ app.post('/tts', async (req, res) => {
         let subDone = 0;
         for (const it of sec.items) {
           subDone += 1;
+          // 每个小题号前：叮咚（题1 也要）
+          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          // 读出题号 "Number N"
+          seq += 1;
+          const numF = `${String(seq).padStart(3, '0')}-i${it.id}-num.mp3`;
+          synth(numberWord(it.id), voiceFor('female', null, 0), path.join(outDir, numF));
+          plan.push({ rel: numF, kind: 'en' });
+          plan.push({ rel: silence(500, outDir, `_sn${seq}.wav`), kind: 'silence' });
+          // 内容：男→2s→女
           seq += 1;
           const m = `${String(seq).padStart(3, '0')}-i${it.id}-m.mp3`;
           synth(it.text, voiceFor('male', it.genderOverride), path.join(outDir, m));
@@ -210,16 +227,20 @@ app.post('/tts', async (req, res) => {
           const f2 = `${String(seq).padStart(3, '0')}-i${it.id}-f.mp3`;
           synth(it.text, voiceFor('female', it.genderOverride), path.join(outDir, f2));
           plan.push({ rel: f2, kind: 'en' });
-          // 叮咚只在"同一大题内、下一小题开始前"加；本大题最后一小题后不加（大题标题前无叮咚）
-          const isLastSubInSection = subDone >= totalSub && !(sec.dialogues || []).length;
-          if (!isLastSubInSection) {
-            if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
-          }
+          // 大题内非最后一小题 → 5s 停顿（下一小题前另有叮咚）；最后一小题后也 5s（接下一大题标题）
           plan.push({ rel: silence(5000, outDir, `_sa${seq}.wav`), kind: 'silence' });
         }
         // 混合题型：同一"听句子"大题内的对话小题（编号 M:/W:）→ 整段读两遍
         (sec.dialogues || []).forEach((grp, gi) => {
           subDone += 1;
+          // 每个小题号前：叮咚
+          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          // 读出题号
+          seq += 1;
+          const numF = `${String(seq).padStart(3, '0')}-i${grp.id}-num.mp3`;
+          synth(numberWord(grp.id), voiceFor('female', null, 0), path.join(outDir, numF));
+          plan.push({ rel: numF, kind: 'en' });
+          plan.push({ rel: silence(500, outDir, `_sdi${gi}-n.wav`), kind: 'silence' });
           const rounds = grp.roundCount || 2;
           for (let round = 0; round < rounds; round++) {
             for (const line of grp.lines) {
@@ -230,15 +251,19 @@ app.post('/tts', async (req, res) => {
             }
             if (round === 0) plan.push({ rel: silence(2000, outDir, `_sdi${gi}.wav`), kind: 'silence' });
           }
-          const isLastSubInSection = subDone >= totalSub;
-          if (!isLastSubInSection) {
-            if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
-          }
           plan.push({ rel: silence(5000, outDir, `_sdi${gi}-end.wav`), kind: 'silence' });
         });
       } else if (sec.type === 'dialogue' || sec.type === 'longdialogue') {
-        const grpCount = sec.dialogues.length;
         sec.dialogues.forEach((grp, gi) => {
+          // 每个小题（第 N 段/组对话）号前：叮咚
+          if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          // 读出题号（按组序号）
+          const grpNo = grp.id || String(gi + 1);
+          seq += 1;
+          const numF = `${String(seq).padStart(3, '0')}-d${gi}-num.mp3`;
+          synth(numberWord(grpNo), voiceFor('female', null, 0), path.join(outDir, numF));
+          plan.push({ rel: numF, kind: 'en' });
+          plan.push({ rel: silence(500, outDir, `_sd${gi}-n.wav`), kind: 'silence' });
           for (let round = 0; round < (grp.roundCount || 2); round++) {
             for (const line of grp.lines) {
               seq += 1;
@@ -247,10 +272,6 @@ app.post('/tts', async (req, res) => {
               plan.push({ rel: f, kind: 'en' });
             }
             if (round === 0) plan.push({ rel: silence(2000, outDir, `_sr${si}-${gi}.wav`), kind: 'silence' });
-          }
-          // 叮咚只在"同一大题内、下一组对话开始前"加；本大题最后一组后不加（大题标题前无叮咚）
-          if (gi < grpCount - 1) {
-            if (sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
           }
           plan.push({ rel: silence(5000, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
         });
