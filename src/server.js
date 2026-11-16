@@ -381,7 +381,11 @@ app.post('/concat', async (req, res) => {
   }
 });
 
-// 前端页面（public/index.html 作为 /）
+// 前端页面（public/index.html 作为 /），禁用缓存避免浏览器拿旧版
+app.use((req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+  next();
+});
 app.use(express.static(path.join(ROOT, 'public')));
 
 // 暴露本地文件：/files/sfx/ding-provided.mp3 → ROOT/sfx/ding-provided.mp3
