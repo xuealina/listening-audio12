@@ -39,3 +39,5 @@ push-retry.sh
 BENCHMARKING.md
 src/server.ts
 public/app.js
+server.err
+cloudflared.exe

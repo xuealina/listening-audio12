@@ -20,6 +20,8 @@ const ROOT = path.resolve(__dirname, '..'); // 项目根（src/ 的上一级）
 const SFX = path.join(ROOT, 'sfx');
 const CACHE = path.join(ROOT, '.tts-cache');   // 增量合成缓存（不入库）
 const OUT = path.join(ROOT, 'audio-web');
+// edge-tts 用的 python：可用环境变量 TTS_PYTHON 覆盖；默认走 C:\Python314（装好 edge_tts 的绝对路径，避免 PATH 歧义）
+const PY = process.env.TTS_PYTHON || 'C:\\Python314\\python.exe';
 
 const MALE_POOL = [
   'en-GB-RyanNeural',   // 0 默认男声（技能规定）
@@ -80,7 +82,7 @@ async function synthText(text, voice, outFile) {
   fs.mkdirSync(CACHE, { recursive: true });
   fs.writeFileSync(tmp, text, 'utf8');
   try {
-    await execFileAsync('python', ['-m', 'edge_tts', '-v', voice, '-f', tmp, '--write-media', outFile], { timeout: 120000 });
+    execFileSync(PY, ['-m', 'edge_tts', '-v', voice, '-f', tmp, '--write-media', outFile], { timeout: 120000 });
     if (!fs.existsSync(outFile) || fs.statSync(outFile).size === 0) throw new Error('empty output');
   } finally {
     try { fs.unlinkSync(tmp); } catch (_) {}
@@ -95,9 +97,10 @@ async function synthCached(text, voice, outFile) {
     fs.copyFileSync(cached, outFile);
     return { reused: true, key };
   }
-  // edge-tts 偶发网络 403/超时 → 自动重试（最多 3 次，间隔 2s）
+  // edge-tts 偶发网络 403/限流/超时 → 自动重试（最多 6 次，指数退避 1s→2s→4s→8s→15s，总等待约 30s）
   let lastErr;
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  const MAX = 6;
+  for (let attempt = 1; attempt <= MAX; attempt++) {
     try {
       await synthText(text, voice, outFile);
       fs.mkdirSync(CACHE, { recursive: true });
@@ -105,13 +108,14 @@ async function synthCached(text, voice, outFile) {
       return { reused: false, key, attempts: attempt };
     } catch (e) {
       lastErr = e;
-      if (attempt < 3) {
-        console.warn(`edge-tts 第${attempt}次失败（${String(e.message).slice(0, 80)}），2s 后重试…`);
-        await sleepAsync(2000);
+      if (attempt < MAX) {
+        const wait = attempt <= 1 ? 1000 : attempt === 2 ? 2000 : attempt === 3 ? 4000 : attempt === 4 ? 8000 : 15000;
+        console.warn(`edge-tts 第${attempt}次失败（${String(e.message).slice(0, 60)}），${wait/1000}s 后重试…`);
+        await sleepAsync(wait);
       }
     }
   }
-  throw new Error(`edge-tts 重试 3 次仍失败: ${String(lastErr).slice(0, 120)}`);
+  throw new Error(`edge-tts 重试 ${MAX} 次仍失败: ${String(lastErr).slice(0, 120)}`);
 }
 
 /** 简易并发池：把 tasks 以 concurrency 并发度执行，全部完成才返回（按序保留结果） */

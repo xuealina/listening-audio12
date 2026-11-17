@@ -200,20 +200,37 @@ function parseVolume(text, options = {}) {
     }
   }
 
-  // 把"编号连续篇章"误判为 sentences 的，重新归为 shorttext（短文直接读，不加叮咚/题号）
+  // 把"编号连续篇章 / 无编号连续英文正文"误判为 sentences 的，重新归为 shorttext（短文直接读，不加叮咚/题号）
   for (const s of sections) {
     if (s.type !== 'sentences') continue;
     const items = s.items || [];
     const hasDialogue = (s.dialogues || []).length > 0;
-    // 判据：≥2 个编号小题、无对话、每个 item 是"完整英文句"（含句末标点，长度>3词）
+    if (items.length === 0 || hasDialogue) continue;
+    // 判据：
+    // 1. 每个 item 含英文且 ≥ 3 词（基本正文特征）
+    // 2. 原文里"N."编号总数 > items 数量 → 多个小题挤在少数行里（听单词/听句子多小题），不判短文
+    // 3. 有编号（numCount > 0）时，额外要求行内句数 ≥ 2（多句连续篇章），区分独立短句（听句子）
+    //    无编号（numCount = 0）时，连续英文正文直接判短文
+    const numCount = ((s.rawLines || []).join('\n').match(/\d+\s*[\.、]/g) || []).length;
+    const hasNum = numCount > 0;
     const isPassage =
-      items.length >= 2 &&
-      !hasDialogue &&
-      items.every((it) => /\.\s*$|!\s*$|\?\s*$/.test(it.text.trim()) && it.text.trim().split(/\s+/).length >= 3);
+      numCount <= items.length &&
+      items.every((it) => {
+        const t = it.text.trim();
+        if (!/[A-Za-z]{2,}/.test(t)) return false;
+        if (t.split(/\s+/).length < 3) return false;
+        if (hasNum) {
+          // 有编号：要求行内 ≥ 2 个句末标点（多句连续篇章，非独立短句）
+          const sentCount = (t.match(/[\.!?]+/g) || []).length;
+          return sentCount >= 2;
+        }
+        // 无编号：连续正文直接判短文
+        return true;
+      });
     if (isPassage) {
       s.type = 'shorttext';
       s.readRule = 'whole-male-2s-female';
-      // 编号只作题号，正文去掉 "N." 前缀，整篇直接读
+      // 正文去掉 "N." 编号前缀（若有），整篇直接读
       s.paragraphs = items.map((it) => ({
         tag: null,
         gender: null,
@@ -222,7 +239,7 @@ function parseVolume(text, options = {}) {
       }));
       s.items = [];
       s.dialogues = [];
-      s.warnings.push('该大题判定为"听短文"（编号连续篇章），按短文直接读，不加叮咚/题号');
+      s.warnings.push('该大题判定为"听短文"（连续英文篇章），按短文直接读，不加叮咚/题号');
     }
   }
 
