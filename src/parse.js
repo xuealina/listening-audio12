@@ -206,11 +206,14 @@ function parseVolume(text, options = {}) {
     const items = s.items || [];
     const hasDialogue = (s.dialogues || []).length > 0;
     if (items.length === 0 || hasDialogue) continue;
-    // 判据：
-    // 1. 每个 item 含英文且 ≥ 3 词（基本正文特征）
-    // 2. 原文里"N."编号总数 > items 数量 → 多个小题挤在少数行里（听单词/听句子多小题），不判短文
-    // 3. 有编号（numCount > 0）时，额外要求行内句数 ≥ 2（多句连续篇章），区分独立短句（听句子）
-    //    无编号（numCount = 0）时，连续英文正文直接判短文
+    // 判据（优先级从高到低）：
+    // 1. 大题标题含"句子/单词" → 这是听句子/听单词题，强制保留 sentences（不判短文）
+    // 2. 大题标题含"短文" → 整节就是听短文，直接判 shorttext
+    // 3. 无编号的连续英文正文（每个 item 含英文、≥3词）→ 短文直接读
+    // 4. 有编号时，每个 item 是"带句末标点的完整句"（≥1个）才判短文；纯单词（无句号）保留为听单词
+    const headingHasShort = /短文/.test(s.heading || '');
+    const headingHasSent = /句子|单词/.test(s.heading || '');
+    if (headingHasSent && !headingHasShort) continue; // 标题明确是句子/单词题，保留 sentences
     const numCount = ((s.rawLines || []).join('\n').match(/\d+\s*[\.、]/g) || []).length;
     const hasNum = numCount > 0;
     const isPassage =
@@ -219,13 +222,12 @@ function parseVolume(text, options = {}) {
         const t = it.text.trim();
         if (!/[A-Za-z]{2,}/.test(t)) return false;
         if (t.split(/\s+/).length < 3) return false;
+        if (headingHasShort) return true;            // 标题写了"短文"，直接认
         if (hasNum) {
-          // 有编号：要求行内 ≥ 2 个句末标点（多句连续篇章，非独立短句）
-          const sentCount = (t.match(/[\.!?]+/g) || []).length;
-          return sentCount >= 2;
+          const sentCount = (t.match(/[\.!?]+\s*$/g) || []).length;
+          return sentCount >= 1;                     // 有编号：行尾是完整句才判短文，纯单词保留
         }
-        // 无编号：连续正文直接判短文
-        return true;
+        return true;                                  // 无编号：连续正文直接判短文
       });
     if (isPassage) {
       s.type = 'shorttext';

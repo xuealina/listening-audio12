@@ -82,7 +82,9 @@ async function synthText(text, voice, outFile) {
   fs.mkdirSync(CACHE, { recursive: true });
   fs.writeFileSync(tmp, text, 'utf8');
   try {
-    execFileSync(PY, ['-m', 'edge_tts', '-v', voice, '-f', tmp, '--write-media', outFile], { timeout: 120000 });
+    // 异步合成（不阻塞事件循环，避免整卷合成时 /parse 等其它请求卡死）。
+    // stdio 用 'pipe' 隔离：服务进程 stdout 常被重定向，pipe 让子进程用干净管道，避免继承导致 edge-tts 写空文件。
+    await execFileAsync(PY, ['-m', 'edge_tts', '-v', voice, '-f', tmp, '--write-media', outFile], { timeout: 120000, stdio: 'pipe' });
     if (!fs.existsSync(outFile) || fs.statSync(outFile).size === 0) throw new Error('empty output');
   } finally {
     try { fs.unlinkSync(tmp); } catch (_) {}
