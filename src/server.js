@@ -146,10 +146,50 @@ function silence(ms, outDir, name) {
 
 app.post('/parse', (req, res) => {
   try {
-    const tree = parseVolume(req.body.text, { volumeTitle: req.body.volumeTitle });
+    const text = req.body.text;
+    const tree = parseVolume(text, { volumeTitle: req.body.volumeTitle });
+    // 大题级：该大题正文是否有 N. 序号（dialogue/longdialogue/shorttext 使用）
+    const NUM_RE = /^\d+\s*[\.、]/;
+    const isEnglish = (t) => /[A-Za-z]{2,}/.test(t);
+    const hasTag = (t) => /^(M|W|[A-Za-z]+)\s*[:：]/.test(t);
+    const lines = String(text || '').replace(/\r\n/g, '\n').split('\n').map((l) => l.trim());
+
+    // 按大题分段，逐段判断是否含 N. 编号
+    const secEntries = [];
+    let curHeading = null;
+    let bodyLines = [];
+    for (const raw of lines) {
+      if (!raw) continue;
+      const hm = raw.match(/^([一二三四五六七八九十]+)、\s*听\s*([^\s。．.,，]*)/);
+      if (hm) {
+        if (curHeading) secEntries.push({ heading: curHeading.heading, bodyLines });
+        curHeading = {
+          heading: raw,
+          type: raw.includes('短文') ? 'shorttext' : raw.includes('长对话') ? 'longdialogue' : raw.includes('对话') ? 'dialogue' : 'sentences'
+        };
+        bodyLines = [];
+        continue;
+      }
+      if (curHeading && curHeading.type !== 'sentences') {
+        if (/^(听第\s*[一二三四五六七八九十\d]+\s*[段组]|第\s*[一二三四五六七八九十\d]+\s*[段组])/.test(raw)) continue;
+        if (!isEnglish(raw) && !hasTag(raw)) continue; // 纯中文题干指令行
+        bodyLines.push(raw);
+      }
+    }
+    if (curHeading) secEntries.push({ heading: curHeading.heading, bodyLines });
+
+    // 把 noDing 标志挂到对应 section 上
+    for (const sec of tree.sections) {
+      const match = secEntries.find((e) => e.heading === sec.heading);
+      if (match) {
+        const hasNum = match.bodyLines.some((l) => NUM_RE.test(l));
+        sec.noDing = !hasNum; // 无编号 → noDing=true → 不加叮咚
+      }
+    }
+
     res.json({ ok: true, tree });
   } catch (e) {
-    res.status(500).json({ ok: false, error: String(e) });
+    res.status(500).json({ ok: false, error: String(e.message || e) });
   }
 });
 
@@ -210,6 +250,10 @@ app.post('/tts', async (req, res) => {
         plan.push({ rel: st, kind: 'zh' });
       }
 
+      // 每个大题独立判断：该大题正文是否有 N. 序号（由 /parse 端点计算并挂在 sec 上）
+      const noDing = sec.type === 'sentences' ? false : !!sec.noDing;
+      // sentences 始终加叮咚；dialogue/longdialogue/shorttext 看 sec.noDing
+
       if (sec.type === 'sentences') {
         // 混合题型：单句小题(items) 与 对话小题(dialogues) 按题号交错处理
         const subs = [];
@@ -263,6 +307,7 @@ app.post('/tts', async (req, res) => {
         // 对话规则：
         //  - 多组（有"听第N段/组"分指令）：每段先读中文指令(stem) → 该段按角色音色读两遍 → 段间叮咚
         //  - 单组无分指令（整段连贯长对话）：整段读两遍，前后中无叮咚
+        //  - noDing=true（该大题正文无 N. 序号）→ 段间不加叮咚
         const multiGroup = sec.dialogues.length > 1;
         sec.dialogues.forEach((grp, gi) => {
           // 段前中文指令（"听第一段对话，完成 1 至 2 小题"等）
@@ -284,9 +329,10 @@ app.post('/tts', async (req, res) => {
             if (round === 0) plan.push({ rel: silence(2000, outDir, `_sr${si}-${gi}.wav`), kind: 'silence' });
           }
           // 多组：段间（非最后一段）加叮咚；单组（长对话）段后仅 500ms 停顿无叮咚
+          // noDing 时不加叮咚，只保留停顿
           if (multiGroup) {
             const isLastGroup = gi >= sec.dialogues.length - 1;
-            if (!isLastGroup && sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+            if (!isLastGroup && !noDing && sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
             plan.push({ rel: silence(5000, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
           } else {
             plan.push({ rel: silence(500, outDir, `_sg${si}-${gi}.wav`), kind: 'silence' });
@@ -294,6 +340,7 @@ app.post('/tts', async (req, res) => {
         });
       } else if (sec.type === 'shorttext') {
         // 短文：有 M:/W: 标注 → 该段用该角色音色读两遍（同音色）；无标注 → 男→2s→女
+        // noDing=true（该大题正文无 N. 序号）→ 段间不加叮咚
         const paras = sec.paragraphs || [];
         const tagged = paras.filter((p) => p.tag);
         const untagged = paras.filter((p) => !p.tag);
@@ -324,7 +371,7 @@ app.post('/tts', async (req, res) => {
           }
           plan.push({ rel: silence(2000, outDir, `_sbt-${p.tag.toLowerCase()}.wav`), kind: 'silence' });
           const isLast = ti >= tagged.length - 1;
-          if (!isLast && sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
+          if (!isLast && !noDing && sfx && sfx.ding) plan.push({ rel: copyInto(outDir, sfx.ding, 'ding'), kind: 'sfx' });
           plan.push({ rel: silence(5000, outDir, `_sbt-end-${p.tag.toLowerCase()}.wav`), kind: 'silence' });
         });
       }
