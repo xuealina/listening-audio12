@@ -27,9 +27,13 @@ const NAME_GENDER = {
 };
 
 // 大题类型
+// "听录音"：标题写"听录音…"（如"三、听录音，用数字一至五给下列图片排序"），
+// 正文是编号独立句子 → 归"听句子"读法（按题号拆分，每题 Number N + 叮咚 + 男→2s→女 + 5s），
+// 否则会被"误判纠正"逻辑误判为听短文（整段读、无叮咚、无 Number N）。
 const SECTION_TYPES = {
   '听句子': 'sentences',
   '听单词': 'sentences',
+  '听录音': 'sentences',
   '听对话': 'dialogue',
   '听长对话': 'longdialogue',
   '听短文': 'shorttext',
@@ -161,11 +165,26 @@ function parseVolume(text, options = {}) {
         cur.dialogues.push({ id: grpNo, lines: [], roundCount: 2, stem: instr });
         continue; // 这行是纯中文指令，不作为对话行
       }
-      const numMarker = raw.match(/^(\d+)[\.、]\s*/); // 阿拉伯数字小题号 1. 2.
+      const numMarker = raw.match(/^(\d+)[\.、]\s*(.*)$/);
       if (numMarker) {
-        cur.dialogues.push({ id: numMarker[1], lines: [], roundCount: 2, stem: '' });
-        raw = raw.replace(numMarker[0], ''); // 去掉编号，剩下可能是 M:/W: 行
+        // 有编号行：创建新组，把编号后的内容（M:/W:/英文）加入该组
+        const gid = numMarker[1];
+        const rest = numMarker[2].trim();
+        cur.dialogues.push({ id: gid, lines: [], roundCount: 2, stem: '' });
+        const g = cur.dialogues[cur.dialogues.length - 1];
+        if (rest) {
+          const tagMatch = rest.match(/^(M|W|[A-Za-z]+)\s*[:：]\s*(.+)$/);
+          if (tagMatch) {
+            const tag = tagMatch[1];
+            const gender = tag === 'M' ? 'male' : tag === 'W' ? 'female' : (NAME_GENDER[tag.toLowerCase()] || 'unknown');
+            g.lines.push({ tag, gender, text: tagMatch[2].trim() });
+          } else if (isEnglish(rest)) {
+            g.lines.push({ tag: null, gender: null, text: rest });
+          }
+        }
+        continue;
       }
+      // 无编号行：归入最近的对话组
       if (parsed.tag) {
         let g = cur.dialogues[cur.dialogues.length - 1];
         if (!g) {
@@ -207,13 +226,13 @@ function parseVolume(text, options = {}) {
     const hasDialogue = (s.dialogues || []).length > 0;
     if (items.length === 0 || hasDialogue) continue;
     // 判据（优先级从高到低）：
-    // 1. 大题标题含"句子/单词" → 这是听句子/听单词题，强制保留 sentences（不判短文）
+    // 1. 大题标题含"句子/单词/录音" → 这是听句子/听单词/听录音题，强制保留 sentences（不判短文）
     // 2. 大题标题含"短文" → 整节就是听短文，直接判 shorttext
     // 3. 无编号的连续英文正文（每个 item 含英文、≥3词）→ 短文直接读
     // 4. 有编号时，每个 item 是"带句末标点的完整句"（≥1个）才判短文；纯单词（无句号）保留为听单词
     const headingHasShort = /短文/.test(s.heading || '');
-    const headingHasSent = /句子|单词/.test(s.heading || '');
-    if (headingHasSent && !headingHasShort) continue; // 标题明确是句子/单词题，保留 sentences
+    const headingHasSent = /句子|单词|录音/.test(s.heading || '');
+    if (headingHasSent && !headingHasShort) continue; // 标题明确是句子/单词/录音题，保留 sentences
     const numCount = ((s.rawLines || []).join('\n').match(/\d+\s*[\.、]/g) || []).length;
     const hasNum = numCount > 0;
     const isPassage =
@@ -297,7 +316,35 @@ function guessTypeFromText(headingRaw) {
   if (/短文/.test(headingRaw)) return 'shorttext';
   if (/长对话/.test(headingRaw)) return 'longdialogue';
   if (/对话/.test(headingRaw)) return 'dialogue';
+  // "听录音"：正文是编号独立句子（如"听录音，用数字一至五给下列图片排序"）→ 听句子读法
+  if (/录音/.test(headingRaw)) return 'sentences';
   return 'sentences';
 }
 
-module.exports = { parseVolume, NAME_GENDER, SECTION_TYPES, parseLine, isEnglish };
+// 题型修正：题干下方正文没有任何序号 "N." 时，
+// 对话（dialogue/longdialogue）与短文（shorttext）的正文不加"叮咚音效+number one"。
+// 仅影响这两类题型，听句子/单词的编号读法保持不变。
+function hasNumberedBodyLines(text) {
+  const NUM_RE = /^\d+\s*[\.、]/;
+  const lines = String(text || '').replace(/\r\n/g, '\n').split('\n').map((l) => l.trim());
+  let inHeading = false;
+  const bodyLines = [];
+  for (const raw of lines) {
+    if (!raw) continue;
+    if (HEADING_RE.test(raw)) { inHeading = true; continue; }
+    if (!inHeading) continue; // 卷级大标题等不算正文
+    if (/^(听第\s*[一二三四五六七八九十\d]+\s*[段组]|第\s*[一二三四五六七八九十\d]+\s*[段组])/.test(raw)) continue;
+    if (!isEnglish(raw) && !/^(M|W|[A-Za-z]+)\s*[:：]/.test(raw)) continue; // 纯中文题干指令行
+    bodyLines.push(raw);
+  }
+  return bodyLines.some((l) => NUM_RE.test(l));
+}
+
+module.exports = {
+  parseVolume,
+  NAME_GENDER,
+  SECTION_TYPES,
+  parseLine,
+  isEnglish,
+  hasNumberedBodyLines,
+};
