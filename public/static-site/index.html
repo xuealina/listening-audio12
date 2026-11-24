@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>听力音频生成（静态预览版）</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; margin: 0; background:#0f1420; color:#e6edf3; }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color:#8b949e; font-size: 13px; margin-bottom: 16px; }
+  .card { background:#161b22; border:1px solid #21262d; border-radius:8px; padding:14px; margin:12px 0; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { background:#238636; color:#fff; border:0; padding:8px 14px; border-radius:6px; cursor:pointer; font-size:13px; }
+  button.sec { background:#30363d; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  input[type=file] { color:#8b949e; font-size:13px; }
+  textarea { width:100%; height:120px; background:#0d1117; color:#e6edf3; border:1px solid #30363d; border-radius:6px; padding:8px; font-size:13px; font-family:inherit; }
+  .sec { margin:10px 0; border-left:3px solid #30363d; padding:8px 0 8px 12px; }
+  .sec h3 { margin:0 0 6px; font-size:15px; color:#58a6ff; }
+  .sec .stem { color:#8b949e; font-size:13px; margin:4px 0; }
+  .line { font-size:14px; padding:3px 0; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .line-group { margin:2px 0 6px 6px; padding:4px 8px; border-left:2px solid #30363d; border-radius:4px; background:#161b22; }
+  .tag { background:#21262d; border-radius:4px; padding:1px 7px; font-size:12px; color:#7ee787; }
+  .tag.unknown { background:#da3633; color:#fff; }
+  .tag.male { background:#1f6feb; color:#fff; }
+  .tag.female { background:#d29922; color:#000; }
+  .num { color:#8b949e; font-size:12px; min-width:22px; }
+  .warn { color:#f85149; font-size:12px; margin:4px 0; }
+  .rule { color:#8b949e; font-size:12px; }
+  audio { width:100%; margin:8px 0; }
+  .status { font-size:13px; color:#7ee787; min-height:18px; }
+  .muted { color:#8b949e; font-size:12px; }
+  .note { background:#1a1f2e; border-left:3px solid #58a6ff; padding:10px; margin:12px 0; font-size:13px; color:#c9d1d9; line-height:1.6; }
+  .note b { color:#7ee787; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>听力音频生成 · 静态预览版</h1>
+  <div class="sub">纯浏览器解析 + 生成拼接指令。真实音频由桌面版按指令一键合成。</div>
+
+  <div class="note">
+    <b>用法</b>：粘贴听力文本或上传 .txt → 解析 → 生成指令（自动下载 <code>xxx-plan.json</code>）。<br>
+    指令文件可在<b>桌面版</b>（edge-tts + ffmpeg）里一键合成真实 mp3。本页面只做解析与预览，不做音频合成（浏览器 TTS 音质/音色不可控）。
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <input type="file" id="file" accept=".txt,.md,.html,.docx,.doc">
+      <button class="sec" id="btn-parse" disabled>解析所选文件</button>
+    </div>
+    <div style="margin-top:8px" class="muted">或粘贴文本：</div>
+    <textarea id="text" placeholder="把听力文本粘贴这里，点「解析粘贴文本」"></textarea>
+    <div class="row" style="margin-top:8px">
+      <button id="btn-parse-text">解析粘贴文本</button>
+      <span class="muted">卷级标题（可改）：</span>
+      <input type="text" id="vtitle" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;padding:6px 8px;border-radius:5px;width:220px" placeholder="第一单元闯关测试卷">
+      <span class="muted">结束语：</span>
+      <input type="text" id="closing" value="听力部分到此结束" style="background:#0d1117;border:1px solid #30363d;color:#e6edf3;padding:6px 8px;border-radius:5px;width:160px">
+    </div>
+  </div>
+
+  <div class="card" id="tree"></div>
+
+  <div class="card">
+    <div class="row">
+      <button id="btn-gen">生成拼接指令</button>
+      <span class="status" id="status"></span>
+    </div>
+    <div id="audio"></div>
+  </div>
+</div>
+<script src="parse-browser.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
